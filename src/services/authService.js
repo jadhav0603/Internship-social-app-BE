@@ -1,0 +1,80 @@
+import User from "../models/userModel.js";
+
+const getPrimaryProvider = (firebaseUser = {}) => {
+  const signInProvider = firebaseUser.firebase?.sign_in_provider;
+  if (signInProvider) {
+    return signInProvider;
+  }
+
+  return Array.isArray(firebaseUser.providerData) && firebaseUser.providerData.length > 0
+    ? firebaseUser.providerData[0].providerId || "password"
+    : "password";
+};
+
+const toUserResponse = (user) => ({
+  id: user._id.toString(),
+  firebaseUid: user.firebaseUid,
+  email: user.email,
+  displayName: user.displayName,
+  photoURL: user.photoURL,
+  fcmToken: user.fcmToken,
+  provider: user.provider,
+  emailVerified: user.emailVerified,
+  lastLoginAt: user.lastLoginAt,
+  createdAt: user.createdAt,
+  updatedAt: user.updatedAt,
+});
+
+const normalizeFcmToken = (fcmToken) => (typeof fcmToken === "string" ? fcmToken.trim() : "");
+
+export const syncFirebaseUser = async (firebaseUser, options = {}) => {
+  const update = {
+    firebaseUid: firebaseUser.uid,
+    email: firebaseUser.email || "",
+    displayName: firebaseUser.name || firebaseUser.email?.split("@")[0] || "",
+    photoURL: firebaseUser.picture || "",
+    provider: getPrimaryProvider(firebaseUser),
+    emailVerified: Boolean(firebaseUser.email_verified),
+    lastLoginAt: new Date(),
+  };
+
+  if (typeof options.fcmToken === "string") {
+    update.fcmToken = normalizeFcmToken(options.fcmToken);
+  }
+
+  const user = await User.findOneAndUpdate(
+    { firebaseUid: firebaseUser.uid },
+    { $set: update },
+    {
+      new: true,
+      upsert: true,
+      setDefaultsOnInsert: true,
+    },
+  );
+
+  return toUserResponse(user);
+};
+
+export const updateUserFcmToken = async (firebaseUid, fcmToken) => {
+  const user = await User.findOneAndUpdate(
+    { firebaseUid },
+    { $set: { fcmToken: normalizeFcmToken(fcmToken) } },
+    { new: true },
+  );
+
+  if (!user) {
+    return null;
+  }
+
+  return toUserResponse(user);
+};
+
+export const getUserProfileByFirebaseUid = async (firebaseUid) => {
+  const user = await User.findOne({ firebaseUid });
+
+  if (!user) {
+    return null;
+  }
+
+  return toUserResponse(user);
+};
