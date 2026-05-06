@@ -1,0 +1,32 @@
+import { Router } from "express";
+import {
+  clearConversationController,
+  createSessionController,
+  deleteMessageForEveryoneController,
+  deleteMessageForSelfController,
+  deleteSessionController,
+  editMessageController,
+  listConversationsController,
+  openConversationController,
+  sendMessageController,
+  startConversationController,
+} from "../../controllers/chatmessaging/chatController.js";
+import { requireFirebaseAuth } from "../../middlewares/authMiddleware.js";
+import { requireAppUser } from "../../middlewares/chatmessaging/requireAppUser.js";
+
+const chatRouter = Router();
+
+chatRouter.use(requireFirebaseAuth, requireAppUser);
+
+chatRouter.post("/conversations", startConversationController);
+chatRouter.get("/conversations", listConversationsController);
+chatRouter.get("/conversations/:conversationId", openConversationController);
+chatRouter.post("/conversations/:conversationId/sessions", createSessionController);
+chatRouter.post("/conversations/:conversationId/messages", sendMessageController);
+chatRouter.delete("/conversations/:conversationId/clear", clearConversationController);
+chatRouter.put("/messages/:messageId", editMessageController);
+chatRouter.delete("/messages/:messageId", deleteMessageForSelfController);
+chatRouter.delete("/messages/:messageId/everyone", deleteMessageForEveryoneController);
+chatRouter.delete("/sessions/:sessionId", deleteSessionController);
+
+export default chatRouter;
