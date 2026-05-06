@@ -50,10 +50,30 @@ const toPublicUser = (user) => ({
   photoURL: user.photoURL,
 });
 
+const extractId = (value) => {
+  if (!value) {
+    return "";
+  }
+
+  if (typeof value === "string") {
+    return value;
+  }
+
+  if (value instanceof mongoose.Types.ObjectId) {
+    return value.toString();
+  }
+
+  if (value?._id) {
+    return value._id.toString();
+  }
+
+  return String(value);
+};
+
 const toFriendRequestResponse = (friendRequest) => ({
   id: friendRequest._id.toString(),
-  senderId: friendRequest.senderId.toString(),
-  receiverId: friendRequest.receiverId.toString(),
+  senderId: extractId(friendRequest.senderId),
+  receiverId: extractId(friendRequest.receiverId),
   status: friendRequest.status,
   respondedAt: friendRequest.respondedAt,
   createdAt: friendRequest.createdAt,
