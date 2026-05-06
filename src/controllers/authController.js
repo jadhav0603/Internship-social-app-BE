@@ -7,6 +7,7 @@ import {
 export const syncAuthenticatedUser = async (req, res) => {
   try {
     const user = await syncFirebaseUser(req.authUser, {
+      displayName: req.body?.displayName,
       fcmToken: req.body?.fcmToken,
     });
 
