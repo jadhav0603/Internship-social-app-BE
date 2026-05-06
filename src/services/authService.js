@@ -26,12 +26,15 @@ const toUserResponse = (user) => ({
 });
 
 const normalizeFcmToken = (fcmToken) => (typeof fcmToken === "string" ? fcmToken.trim() : "");
+const normalizeDisplayName = (displayName) =>
+  typeof displayName === "string" ? displayName.trim() : "";
 
 export const syncFirebaseUser = async (firebaseUser, options = {}) => {
+  const requestedDisplayName = normalizeDisplayName(options.displayName);
   const update = {
     firebaseUid: firebaseUser.uid,
     email: firebaseUser.email || "",
-    displayName: firebaseUser.name || firebaseUser.email?.split("@")[0] || "",
+    displayName: requestedDisplayName || firebaseUser.name || firebaseUser.email?.split("@")[0] || "",
     photoURL: firebaseUser.picture || "",
     provider: getPrimaryProvider(firebaseUser),
     emailVerified: Boolean(firebaseUser.email_verified),
@@ -46,7 +49,7 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
     { firebaseUid: firebaseUser.uid },
     { $set: update },
     {
-      new: true,
+      returnDocument: "after",
       upsert: true,
       setDefaultsOnInsert: true,
     },
@@ -59,7 +62,7 @@ export const updateUserFcmToken = async (firebaseUid, fcmToken) => {
   const user = await User.findOneAndUpdate(
     { firebaseUid },
     { $set: { fcmToken: normalizeFcmToken(fcmToken) } },
-    { new: true },
+    { returnDocument: "after" },
   );
 
   if (!user) {
