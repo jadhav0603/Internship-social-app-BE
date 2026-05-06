@@ -6,6 +6,7 @@ import {
   deleteMessageForSelfController,
   deleteSessionController,
   editMessageController,
+  listChatUsersController,
   listConversationsController,
   openConversationController,
   sendMessageController,
@@ -20,6 +21,7 @@ chatRouter.use(requireFirebaseAuth, requireAppUser);
 
 chatRouter.post("/conversations", startConversationController);
 chatRouter.get("/conversations", listConversationsController);
+chatRouter.get("/users", listChatUsersController);
 chatRouter.get("/conversations/:conversationId", openConversationController);
 chatRouter.post("/conversations/:conversationId/sessions", createSessionController);
 chatRouter.post("/conversations/:conversationId/messages", sendMessageController);

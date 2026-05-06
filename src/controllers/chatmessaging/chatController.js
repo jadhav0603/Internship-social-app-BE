@@ -5,6 +5,7 @@ import {
   deleteMessageForSelf,
   deleteSessionForSelf,
   editMessage,
+  listChatUsers,
   listConversations,
   openConversation,
   sendMessage,
@@ -50,6 +51,19 @@ export const listConversationsController = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: result,
+    });
+  } catch (error) {
+    return handleChatError(res, error);
+  }
+};
+
+export const listChatUsersController = async (req, res) => {
+  try {
+    const users = await listChatUsers(req.currentUser, req.query);
+
+    return res.status(200).json({
+      success: true,
+      data: users,
     });
   } catch (error) {
     return handleChatError(res, error);

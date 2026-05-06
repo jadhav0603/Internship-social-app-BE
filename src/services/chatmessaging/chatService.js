@@ -75,6 +75,16 @@ const toUserSummary = (user) => ({
   photoURL: user.photoURL,
 });
 
+const toDirectoryUserSummary = (user, conversation = null) => ({
+  id: user._id.toString(),
+  firebaseUid: user.firebaseUid,
+  email: user.email,
+  displayName: user.displayName,
+  photoURL: user.photoURL,
+  existingConversationId: conversation?._id?.toString() || null,
+  lastLoginAt: user.lastLoginAt,
+});
+
 const toConversationSummary = (conversation, currentUserId, usersById, visibleLastMessage = null) => {
   const state = getParticipantState(conversation, currentUserId);
   const otherParticipantId = conversation.participants.find((participantId) => !idsEqual(participantId, currentUserId));
@@ -405,6 +415,59 @@ const findLatestVisibleMessage = async (conversation, currentUserId, clearedAtOv
   return messages[0] || null;
 };
 
+const getConversationDocumentForUser = async (currentUser, conversationId) => {
+  const conversation = await Conversation.findById(ensureObjectId(conversationId, "conversation id"));
+
+  if (!conversation) {
+    throw new Error("Conversation not found.");
+  }
+
+  assertConversationParticipant(conversation, currentUser._id);
+  return conversation;
+};
+
+export const listChatUsers = async (currentUser, query = {}) => {
+  const limit = clampLimit(query.limit, DEFAULT_CONVERSATION_LIMIT);
+  const searchTerm = typeof query.search === "string" ? query.search.trim() : "";
+  const userFilter = {
+    _id: { $ne: currentUser._id },
+  };
+
+  if (searchTerm) {
+    userFilter.$or = [
+      { displayName: { $regex: searchTerm, $options: "i" } },
+      { email: { $regex: searchTerm, $options: "i" } },
+    ];
+  }
+
+  const users = await User.find(userFilter)
+    .sort({ lastLoginAt: -1, updatedAt: -1 })
+    .limit(limit);
+
+  const conversationKeys = users.map((user) => buildConversationKey(currentUser._id, user._id));
+  const conversations = await Conversation.find({
+    conversationKey: { $in: conversationKeys },
+  }).select("_id conversationKey");
+  const conversationMap = new Map(
+    conversations.map((conversation) => [conversation.conversationKey, conversation]),
+  );
+
+  return users.map((user) =>
+    toDirectoryUserSummary(
+      user,
+      conversationMap.get(buildConversationKey(currentUser._id, user._id)) || null,
+    ),
+  );
+};
+
+export const getConversationSummaryForUser = async (currentUser, conversationId) => {
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
+  const usersById = await loadParticipantUsers(conversation.participants);
+  const visibleLastMessage = await findLatestVisibleMessage(conversation, currentUser._id);
+
+  return toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage);
+};
+
 export const startConversation = async (currentUser, participantUserId) => {
   const otherUser = await resolveOtherUser(participantUserId);
   const conversation = await ensureConversation(currentUser._id, otherUser._id);
@@ -454,13 +517,7 @@ export const listConversations = async (currentUser, query = {}) => {
 };
 
 export const openConversation = async (currentUser, conversationId, query = {}) => {
-  const conversation = await Conversation.findById(ensureObjectId(conversationId, "conversation id"));
-
-  if (!conversation) {
-    throw new Error("Conversation not found.");
-  }
-
-  assertConversationParticipant(conversation, currentUser._id);
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
 
   const participantState = getParticipantState(conversation, currentUser._id);
   const clearedAt = participantState?.clearedAt || null;
@@ -577,26 +634,14 @@ export const listMessagesForConversation = async (
 };
 
 export const createSession = async (currentUser, conversationId, payload = {}) => {
-  const conversation = await Conversation.findById(ensureObjectId(conversationId, "conversation id"));
-
-  if (!conversation) {
-    throw new Error("Conversation not found.");
-  }
-
-  assertConversationParticipant(conversation, currentUser._id);
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
 
   const session = await createSessionDocument(conversation, currentUser._id, payload.title);
   return toSessionResponse(session);
 };
 
 export const sendMessage = async (currentUser, conversationId, payload = {}) => {
-  const conversation = await Conversation.findById(ensureObjectId(conversationId, "conversation id"));
-
-  if (!conversation) {
-    throw new Error("Conversation not found.");
-  }
-
-  assertConversationParticipant(conversation, currentUser._id);
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
 
   const text = normalizeMessageText(payload.text);
   const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];

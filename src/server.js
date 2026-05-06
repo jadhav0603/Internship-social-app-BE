@@ -1,7 +1,9 @@
 import app from "./app.js";
+import { createServer } from "node:http";
 import { connectDatabase } from "./config/database.js";
 import env from "./config/env.js";
 import { initializeFirebaseAdmin, isFirebaseAdminConfigured } from "./config/firebaseAdmin.js";
+import { initializeChatSocket } from "./socket/chatmessaging/chatSocket.js";
 
 const startServer = async () => {
   try {
@@ -17,7 +19,10 @@ const startServer = async () => {
     console.warn("Firebase Admin is not configured. Auth sync endpoints will be unavailable.");
   }
 
-  app.listen(env.port, '0.0.0.0', () => {
+  const httpServer = createServer(app);
+  initializeChatSocket(httpServer);
+
+  httpServer.listen(env.port, "0.0.0.0", () => {
     console.log(`Server running on port ${env.port}`);
   });
 };
