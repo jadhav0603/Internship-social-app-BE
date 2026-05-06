@@ -31,12 +31,10 @@ const friendRequestSchema = new Schema(
   },
 );
 
-friendRequestSchema.pre("validate", function preValidate(next) {
+friendRequestSchema.pre("validate", function preValidate() {
   if (this.senderId && this.receiverId && this.senderId.equals(this.receiverId)) {
-    return next(new Error("senderId and receiverId must be different."));
+    throw new Error("senderId and receiverId must be different.");
   }
-
-  return next();
 });
 
 friendRequestSchema.index({ senderId: 1, receiverId: 1, status: 1 });

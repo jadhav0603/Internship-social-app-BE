@@ -24,12 +24,10 @@ const friendshipSchema = new Schema(
   },
 );
 
-friendshipSchema.pre("validate", function preValidate(next) {
+friendshipSchema.pre("validate", function preValidate() {
   if (this.userA && this.userB && this.userA.equals(this.userB)) {
-    return next(new Error("userA and userB must be different."));
+    throw new Error("userA and userB must be different.");
   }
-
-  return next();
 });
 
 friendshipSchema.index({ userA: 1, userB: 1 }, { unique: true });
