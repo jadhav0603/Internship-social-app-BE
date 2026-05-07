@@ -39,6 +39,10 @@ const env = {
   signupOtpExpiresMinutes: parseNumber(process.env.SIGNUP_OTP_EXPIRES_MINUTES, 10),
   signupOtpResendCooldownSeconds: parseNumber(process.env.SIGNUP_OTP_RESEND_COOLDOWN_SECONDS, 60),
   signupOtpMaxAttempts: parseNumber(process.env.SIGNUP_OTP_MAX_ATTEMPTS, 5),
+  cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || "",
+  cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || "",
+  cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || "",
+  cloudinaryUploadFolder: process.env.CLOUDINARY_UPLOAD_FOLDER || "social-app/posts",
 };
 
 export default env;
