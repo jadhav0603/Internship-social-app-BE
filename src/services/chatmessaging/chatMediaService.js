@@ -1,5 +1,6 @@
 import path from "path";
-import cloudinary, {isCloudinaryConfigured} from "../../config/cloudinary.js";
+import cloudinary, { isCloudinaryConfigured } from "../../config/cloudinary.js";
+import env from "../../config/env.js";
 
 const getFileExtension = (fileName = "", mimeType = "") => {
   const fromFileName = path.extname(fileName || "").replace(".", "").trim();
@@ -15,11 +16,8 @@ const uploadSingleImage = (file, currentUserId) =>
   new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
-        folder:
-          process.env.CLOUDINARY_UPLOAD_FOLDER ||
-          process.env.CLOUDINARY_CHAT_FOLDER ||
-          "socialapp/chat",
-        resource_type: "image",
+        folder: env.cloudinaryChatFolder || "social-app/chat",
+        resource_type: "auto",
         public_id: `${currentUserId}-${Date.now()}-${Math.round(
           Math.random() * 100000,
         )}`,
@@ -31,9 +29,17 @@ const uploadSingleImage = (file, currentUserId) =>
         }
 
         resolve({
-          kind: "image",
+          kind: result.resource_type === "video" ? "video" : "image",
           url: result.secure_url,
-          thumbnailUrl: result.secure_url,
+          thumbnailUrl:
+            result.resource_type === "video"
+              ? cloudinary.url(result.public_id, {
+                  resource_type: "video",
+                  secure: true,
+                  format: "jpg",
+                  start_offset: "0",
+                })
+              : result.secure_url,
           mimeType: file.mimetype || "image/jpeg",
           fileName:
             file.originalname ||

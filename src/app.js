@@ -1,8 +1,9 @@
 import cors from "cors";
 import express from "express";
-import authRouter from "./routes/authRoutes.js";
+import apiRouter from "./routes/index.js";
+import postRouter from "./routes/postRoutes.js";
+import uploadRouter from "./routes/uploadRoutes.js";
 import chatRouter from "./routes/chatmessaging/chatRoutes.js";
-
 
 const app = express();
 
@@ -14,7 +15,9 @@ app.use(
 );
 app.use(express.json({ limit: "15mb" }));
 
-app.use("/api/auth", authRouter);
+app.use("/api", apiRouter);
+app.use("/api/upload", uploadRouter);
+app.use("/api/posts", postRouter);
 app.use("/api/chat", chatRouter);
 
 app.get("/", (_req, res) => {
@@ -23,6 +26,5 @@ app.get("/", (_req, res) => {
     message: "Social App Running...",
   });
 });
-
 
 export default app;
