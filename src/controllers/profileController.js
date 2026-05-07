@@ -1,0 +1,55 @@
+import { getProfileByFirebaseUid, updateProfileByFirebaseUid } from "../services/profileService.js";
+
+const getAuthenticatedUid = (req) => req.user?.uid || req.authUser?.uid || "";
+
+export const getMyProfile = async (req, res) => {
+  try {
+    const profile = await getProfileByFirebaseUid(getAuthenticatedUid(req));
+
+    if (!profile) {
+      return res.status(404).json({
+        success: false,
+        message: "Profile not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: profile,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message || "Unable to load profile.",
+    });
+  }
+};
+
+export const updateMyProfile = async (req, res) => {
+  try {
+    const profile = await updateProfileByFirebaseUid(getAuthenticatedUid(req), {
+      displayName: req.body?.displayName,
+      bio: req.body?.bio,
+      profileImage: req.body?.profileImage,
+      photoURL: req.body?.photoURL,
+    });
+
+    if (!profile) {
+      return res.status(404).json({
+        success: false,
+        message: "Profile not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Profile updated successfully.",
+      data: profile,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message || "Unable to update profile.",
+    });
+  }
+};

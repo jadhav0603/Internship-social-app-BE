@@ -8,6 +8,7 @@ export const uploadMedia = async (req, res) => {
     const data = await uploadMediaFile({
       file: req.file,
       firebaseUid,
+      uploadType: req.body?.uploadType,
     });
 
     return res.status(200).json({
