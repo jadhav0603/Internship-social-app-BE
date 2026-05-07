@@ -1,0 +1,187 @@
+import Post from "../models/postModel.js";
+import User from "../models/userModel.js";
+import env from "../config/env.js";
+
+const MAX_CAPTION_LENGTH = 500;
+const MAX_LOCATION_LENGTH = 120;
+const SUPPORTED_RESOURCE_TYPES = new Set(["image", "video"]);
+const SUPPORTED_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
+
+const normalizeText = (value = "") => String(value).trim();
+
+const buildUsername = (user) => {
+  const source =
+    normalizeText(user.displayName) ||
+    normalizeText(user.email).split("@")[0] ||
+    "user";
+
+  return source
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ".")
+    .replace(/^\.+|\.+$/g, "") || "user";
+};
+
+const getVideoThumbnailUrl = (publicId) => {
+  if (!env.cloudinaryCloudName || !publicId) {
+    return "";
+  }
+
+  return `https://res.cloudinary.com/${env.cloudinaryCloudName}/video/upload/so_0/${publicId}.jpg`;
+};
+
+const extractCloudinaryPublicId = (secureUrl = "") => {
+  const normalizedUrl = normalizeText(secureUrl);
+
+  if (!normalizedUrl || !env.cloudinaryCloudName) {
+    return "";
+  }
+
+  const uploadMarker = "/upload/";
+  const markerIndex = normalizedUrl.indexOf(uploadMarker);
+
+  if (markerIndex === -1) {
+    return "";
+  }
+
+  const assetPath = normalizedUrl.slice(markerIndex + uploadMarker.length);
+  const withoutVersion = assetPath.replace(/^v\d+\//, "");
+  const cleanPath = withoutVersion.split("?")[0];
+
+  return cleanPath.replace(/\.[^/.]+$/, "");
+};
+
+const normalizePrivacy = (value = "public") => {
+  const privacy = normalizeText(value) || "public";
+
+  if (!SUPPORTED_PRIVACY_VALUES.has(privacy)) {
+    throw new Error("Privacy must be public, friends, or private.");
+  }
+
+  return privacy;
+};
+
+const normalizeMedia = (media = {}, fallbackMediaUrl = "", fallbackMediaType = "") => {
+  const secureUrl = normalizeText(media.secureUrl) || normalizeText(fallbackMediaUrl);
+  const resourceType = normalizeText(media.resourceType) || normalizeText(fallbackMediaType);
+  const publicId = normalizeText(media.publicId) || extractCloudinaryPublicId(secureUrl);
+  const thumbnailUrl =
+    normalizeText(media.thumbnailUrl) ||
+    (resourceType === "video" ? getVideoThumbnailUrl(publicId) : secureUrl);
+  const width = Number(media.width) || 0;
+  const height = Number(media.height) || 0;
+  const aspectRatio = width > 0 && height > 0 ? width / height : 1;
+
+  if (!SUPPORTED_RESOURCE_TYPES.has(resourceType)) {
+    throw new Error("Post media must be an image or video.");
+  }
+
+  if (!secureUrl || !publicId) {
+    throw new Error("Uploaded media information is incomplete.");
+  }
+
+  return {
+    resourceType,
+    secureUrl,
+    publicId,
+    thumbnailUrl,
+    format: normalizeText(media.format),
+    width,
+    height,
+    duration: Number(media.duration) || 0,
+    bytes: Number(media.bytes) || 0,
+    aspectRatio,
+  };
+};
+
+const toPostResponse = (post, user) => {
+  const hasMediaObject = Boolean(post.media?.resourceType && post.media?.secureUrl);
+  const fallbackMediaType = normalizeText(post.mediaType);
+  const fallbackMediaUrl = normalizeText(post.mediaUrl);
+  const mediaPreviewUrl = hasMediaObject
+    ? post.media.resourceType === "video"
+      ? post.media.thumbnailUrl || getVideoThumbnailUrl(post.media.publicId)
+      : post.media.secureUrl
+    : fallbackMediaType === "video"
+      ? fallbackMediaUrl
+      : fallbackMediaUrl;
+  const fallbackUsernameBase =
+    normalizeText(user?.displayName) ||
+    normalizeText(user?.email) ||
+    `user-${post.userId || post.firebaseUid || "social"}`;
+
+  return {
+    id: post._id.toString(),
+    user: {
+      id: user?._id?.toString() || post.userId || post.firebaseUid,
+      username: user ? buildUsername(user) : buildUsername({ displayName: fallbackUsernameBase, email: "" }),
+      displayName: user?.displayName || user?.email || "User",
+      avatarUrl: user?.photoURL || `https://i.pravatar.cc/150?u=${post.userId || post.firebaseUid}`,
+      isVerified: Boolean(user?.emailVerified),
+    },
+    location: post.location,
+    imageUrl: mediaPreviewUrl,
+    mediaUrl: hasMediaObject ? post.media.secureUrl : fallbackMediaUrl,
+    mediaType: hasMediaObject ? post.media.resourceType : fallbackMediaType || undefined,
+    thumbnailUrl: mediaPreviewUrl,
+    caption: post.caption,
+    likesCount: post.likesCount,
+    commentsCount: post.commentsCount,
+    sharesCount: post.sharesCount,
+    isLiked: false,
+    isBookmarked: false,
+    createdAt: post.createdAt.toISOString(),
+    aspectRatio: hasMediaObject ? post.media.aspectRatio || 1 : 1,
+    privacy: post.privacy,
+  };
+};
+
+export const createPost = async (firebaseUid, payload = {}) => {
+  const author = await User.findOne({ firebaseUid });
+
+  const caption = normalizeText(payload.caption);
+  const location = normalizeText(payload.location);
+  const privacy = normalizePrivacy(payload.privacy);
+  const mediaUrl = normalizeText(payload.mediaUrl);
+  const mediaType = normalizeText(payload.mediaType);
+  const media =
+    payload.media || mediaUrl
+      ? normalizeMedia(payload.media, mediaUrl, mediaType)
+      : null;
+  const normalizedMediaUrl = media?.secureUrl || mediaUrl;
+  const normalizedMediaType = media?.resourceType || mediaType;
+
+  if (!caption && !normalizedMediaUrl) {
+    throw new Error("Caption or mediaUrl is required.");
+  }
+
+  if (normalizedMediaUrl && !normalizedMediaType) {
+    throw new Error("mediaType is required when mediaUrl is provided.");
+  }
+
+  if (caption.length > MAX_CAPTION_LENGTH) {
+    throw new Error(`Caption cannot exceed ${MAX_CAPTION_LENGTH} characters.`);
+  }
+
+  if (location.length > MAX_LOCATION_LENGTH) {
+    throw new Error(`Location cannot exceed ${MAX_LOCATION_LENGTH} characters.`);
+  }
+
+  const postPayload = {
+    firebaseUid,
+    userId: firebaseUid,
+    caption,
+    location,
+    mediaUrl: normalizedMediaUrl,
+    mediaType: normalizedMediaType || undefined,
+    privacy,
+    media: media || undefined,
+  };
+
+  if (author?._id) {
+    postPayload.author = author._id;
+  }
+
+  const post = await Post.create(postPayload);
+
+  return toPostResponse(post, author);
+};
