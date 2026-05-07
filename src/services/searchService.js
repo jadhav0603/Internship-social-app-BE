@@ -1,5 +1,3 @@
-// @ts-check
-
 import Post from "../models/postModel.js";
 import RecentSearch from "../models/recentSearchModel.js";
 import TrendingSearch from "../models/trendingSearchModel.js";
