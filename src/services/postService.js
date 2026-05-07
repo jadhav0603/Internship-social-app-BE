@@ -8,6 +8,27 @@ const SUPPORTED_RESOURCE_TYPES = new Set(["image", "video"]);
 const SUPPORTED_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
 
 const normalizeText = (value = "") => String(value).trim();
+const normalizeHashtag = (value = "") => {
+  const normalizedValue = normalizeText(value).replace(/^#+/, "").toLowerCase();
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  return `#${normalizedValue.replace(/[^a-z0-9_]+/g, "")}`;
+};
+
+const extractHashtagsFromCaption = (caption = "") =>
+  Array.from(new Set((caption.match(/#[a-z0-9_]+/gi) || []).map(normalizeHashtag).filter(Boolean)));
+
+const normalizeHashtags = (hashtags = [], caption = "") => {
+  const sourceHashtags = Array.isArray(hashtags) ? hashtags : [];
+  const normalizedHashtags = sourceHashtags
+    .map(normalizeHashtag)
+    .filter(Boolean);
+
+  return Array.from(new Set([...normalizedHashtags, ...extractHashtagsFromCaption(caption)]));
+};
 
 const buildUsername = (user) => {
   const source =
@@ -119,6 +140,7 @@ const toPostResponse = (post, user) => {
       isVerified: Boolean(user?.emailVerified),
     },
     location: post.location,
+    hashtags: Array.isArray(post.hashtags) ? post.hashtags : [],
     imageUrl: mediaPreviewUrl,
     mediaUrl: hasMediaObject ? post.media.secureUrl : fallbackMediaUrl,
     mediaType: hasMediaObject ? post.media.resourceType : fallbackMediaType || undefined,
@@ -143,6 +165,7 @@ export const createPost = async (firebaseUid, payload = {}) => {
   const privacy = normalizePrivacy(payload.privacy);
   const mediaUrl = normalizeText(payload.mediaUrl);
   const mediaType = normalizeText(payload.mediaType);
+  const hashtags = normalizeHashtags(payload.hashtags, caption);
   const media =
     payload.media || mediaUrl
       ? normalizeMedia(payload.media, mediaUrl, mediaType)
@@ -171,6 +194,7 @@ export const createPost = async (firebaseUid, payload = {}) => {
     userId: firebaseUid,
     caption,
     location,
+    hashtags,
     mediaUrl: normalizedMediaUrl,
     mediaType: normalizedMediaType || undefined,
     privacy,

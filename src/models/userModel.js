@@ -19,6 +19,12 @@ const userSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    bio: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 300,
+    },
     photoURL: {
       type: String,
       trim: true,
@@ -49,6 +55,17 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ fcmToken: 1 });
+userSchema.index({ email: 1 });
+userSchema.index(
+  { displayName: "text", bio: "text" },
+  {
+    name: "user_text_search_idx",
+    weights: {
+      displayName: 5,
+      bio: 2,
+    },
+  },
+);
 
 const User = mongoose.models.User || mongoose.model("User", userSchema);
 

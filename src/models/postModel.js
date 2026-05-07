@@ -84,6 +84,11 @@ const postSchema = new mongoose.Schema(
       default: "",
       maxlength: 120,
     },
+    hashtags: {
+      type: [String],
+      default: [],
+      index: true,
+    },
     mediaUrl: {
       type: String,
       trim: true,
@@ -127,6 +132,20 @@ const postSchema = new mongoose.Schema(
 );
 
 postSchema.index({ createdAt: -1 });
+postSchema.index(
+  { caption: "text", location: "text", hashtags: "text" },
+  {
+    name: "post_text_search_idx",
+    weights: {
+      caption: 5,
+      location: 2,
+      hashtags: 4,
+    },
+    partialFilterExpression: {
+      isActive: true,
+    },
+  },
+);
 
 const Post = mongoose.models.Post || mongoose.model("Post", postSchema);
 
