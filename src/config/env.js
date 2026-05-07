@@ -1,13 +1,44 @@
 import dotenv from "dotenv";
 dotenv.config();
 
+const parseNumber = (value, fallback) => {
+  const parsedValue = Number(value);
+  return Number.isFinite(parsedValue) ? parsedValue : fallback;
+};
+
+const parseBoolean = (value, fallback = false) => {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+
+  if (value.toLowerCase() === "true") {
+    return true;
+  }
+
+  if (value.toLowerCase() === "false") {
+    return false;
+  }
+
+  return fallback;
+};
+
 const env = {
   nodeEnv: process.env.NODE_ENV || "development",
-  port: Number(process.env.PORT || 5000),
+  port: parseNumber(process.env.PORT, 5000),
   mongoUri: process.env.MONGO_URI || "",
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || "",
   firebaseClientEmail: process.env.FIREBASE_CLIENT_EMAIL || "",
   firebasePrivateKey: process.env.FIREBASE_PRIVATE_KEY || "",
+  smtpHost: process.env.SMTP_HOST || "",
+  smtpPort: parseNumber(process.env.SMTP_PORT, 465),
+  smtpSecure: parseBoolean(process.env.SMTP_SECURE, true),
+  smtpUser: process.env.SMTP_USER || "",
+  smtpPass: process.env.SMTP_PASS || "",
+  smtpFrom: process.env.SMTP_FROM || "",
+  signupOtpSecret: process.env.SIGNUP_OTP_SECRET || "",
+  signupOtpExpiresMinutes: parseNumber(process.env.SIGNUP_OTP_EXPIRES_MINUTES, 10),
+  signupOtpResendCooldownSeconds: parseNumber(process.env.SIGNUP_OTP_RESEND_COOLDOWN_SECONDS, 60),
+  signupOtpMaxAttempts: parseNumber(process.env.SIGNUP_OTP_MAX_ATTEMPTS, 5),
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || "",
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || "",
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || "",
