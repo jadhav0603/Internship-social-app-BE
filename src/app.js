@@ -1,6 +1,8 @@
 import cors from "cors";
 import express from "express";
-import apiRouter from "./routes/index.js";
+import authRouter from "./routes/authRoutes.js";
+import settingsRouter from "./routes/settingsRoutes.js";
+
 
 const app = express();
 
@@ -12,7 +14,8 @@ app.use(
 );
 app.use(express.json({ limit: "15mb" }));
 
-app.use("/api", apiRouter);
+app.use("/api/auth", authRouter);
+app.use("/api/settings", settingsRouter);
 
 app.get("/", (_req, res) => {
   res.json({

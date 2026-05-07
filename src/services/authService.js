@@ -1,4 +1,5 @@
 import User from "../models/userModel.js";
+import UserSettings from "../models/userSettingsModel.js";
 
 const getPrimaryProvider = (firebaseUser = {}) => {
   const signInProvider = firebaseUser.firebase?.sign_in_provider;
@@ -65,6 +66,17 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
     { $set: update },
     {
       returnDocument: "after",
+      upsert: true,
+      setDefaultsOnInsert: true,
+    },
+  );
+
+  // Ensure settings document always exists for authenticated users.
+  await UserSettings.findOneAndUpdate(
+    { userId: user._id },
+    { $setOnInsert: { userId: user._id } },
+    {
+      new: true,
       upsert: true,
       setDefaultsOnInsert: true,
     },

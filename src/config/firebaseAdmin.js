@@ -32,3 +32,21 @@ export const verifyFirebaseToken = async (token) => {
   initializeFirebaseAdmin();
   return admin.auth().verifyIdToken(token);
 };
+
+export const updateFirebaseUserPassword = async (firebaseUid, newPassword) => {
+  if (!hasFirebaseConfig) {
+    throw new Error("Firebase Admin is not configured on the backend.");
+  }
+
+  initializeFirebaseAdmin();
+  return admin.auth().updateUser(firebaseUid, { password: newPassword });
+};
+
+export const revokeFirebaseRefreshTokens = async (firebaseUid) => {
+  if (!hasFirebaseConfig) {
+    throw new Error("Firebase Admin is not configured on the backend.");
+  }
+
+  initializeFirebaseAdmin();
+  await admin.auth().revokeRefreshTokens(firebaseUid);
+};
