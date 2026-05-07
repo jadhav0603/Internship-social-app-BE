@@ -1,5 +1,16 @@
+import { ensureDatabaseConnection, isDatabaseReady } from "../config/database.js";
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
+
+const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
+
+const getResolvedProfileImage = (user) => normalizePhotoUrl(user?.profileImage);
+
+const getResolvedGooglePhotoUrl = (user) =>
+  normalizePhotoUrl(user?.googlePhotoURL) || normalizePhotoUrl(user?.photoURL);
+
+const getResolvedDisplayPhotoUrl = (user) =>
+  getResolvedProfileImage(user) || getResolvedGooglePhotoUrl(user);
 
 const getPrimaryProvider = (firebaseUser = {}) => {
   const signInProvider = firebaseUser.firebase?.sign_in_provider;
@@ -17,7 +28,10 @@ const toUserResponse = (user) => ({
   firebaseUid: user.firebaseUid,
   email: user.email,
   displayName: user.displayName,
-  photoURL: user.photoURL,
+  photoURL: getResolvedDisplayPhotoUrl(user),
+  profileImage: getResolvedProfileImage(user),
+  googlePhotoURL: getResolvedGooglePhotoUrl(user),
+  bio: user.bio || "",
   fcmToken: user.fcmToken,
   provider: user.provider,
   emailVerified: user.emailVerified,
@@ -46,12 +60,21 @@ const getDisplayName = (firebaseUser = {}) =>
   firebaseUser.name || firebaseUser.displayName || firebaseUser.email?.split("@")[0] || "";
 
 export const syncFirebaseUser = async (firebaseUser, options = {}) => {
+  if (!isDatabaseReady()) {
+    await ensureDatabaseConnection();
+  }
+
+  const existingUser = await User.findOne({ firebaseUid: firebaseUser.uid });
   const requestedDisplayName = normalizeDisplayName(options.displayName);
+  const nextGooglePhotoURL = normalizePhotoUrl(firebaseUser.picture || existingUser?.googlePhotoURL || "");
+  const nextProfileImage = normalizePhotoUrl(existingUser?.profileImage || "");
   const update = {
     firebaseUid: firebaseUser.uid,
     email: firebaseUser.email || "",
     displayName: requestedDisplayName || getDisplayName(firebaseUser),
-    photoURL: firebaseUser.picture || "",
+    googlePhotoURL: nextGooglePhotoURL,
+    profileImage: nextProfileImage,
+    photoURL: nextProfileImage || nextGooglePhotoURL,
     provider: getPrimaryProvider(firebaseUser),
     emailVerified: getEmailVerifiedValue(firebaseUser),
     lastLoginAt: new Date(),
@@ -86,6 +109,10 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
 };
 
 export const updateUserFcmToken = async (firebaseUid, fcmToken) => {
+  if (!isDatabaseReady()) {
+    await ensureDatabaseConnection();
+  }
+
   const user = await User.findOneAndUpdate(
     { firebaseUid },
     { $set: { fcmToken: normalizeFcmToken(fcmToken) } },
@@ -100,6 +127,10 @@ export const updateUserFcmToken = async (firebaseUid, fcmToken) => {
 };
 
 export const getUserProfileByFirebaseUid = async (firebaseUid) => {
+  if (!isDatabaseReady()) {
+    await ensureDatabaseConnection();
+  }
+
   const user = await User.findOne({ firebaseUid });
 
   if (!user) {
