@@ -1,4 +1,4 @@
-import { Router } from "express";
+import {Router} from "express";
 import {
   clearConversationController,
   createSessionController,
@@ -8,12 +8,16 @@ import {
   editMessageController,
   listChatUsersController,
   listConversationsController,
+  muteConversationController,
   openConversationController,
+  pinConversationController,
   sendMessageController,
   startConversationController,
+  uploadChatMediaController,
 } from "../../controllers/chatmessaging/chatController.js";
-import { requireFirebaseAuth } from "../../middlewares/authMiddleware.js";
-import { requireAppUser } from "../../middlewares/chatmessaging/requireAppUser.js";
+import {requireFirebaseAuth} from "../../middlewares/authMiddleware.js";
+import {chatMediaUpload} from "../../middlewares/chatmessaging/chatUpload.js";
+import {requireAppUser} from "../../middlewares/chatmessaging/requireAppUser.js";
 
 const chatRouter = Router();
 
@@ -25,6 +29,13 @@ chatRouter.get("/users", listChatUsersController);
 chatRouter.get("/conversations/:conversationId", openConversationController);
 chatRouter.post("/conversations/:conversationId/sessions", createSessionController);
 chatRouter.post("/conversations/:conversationId/messages", sendMessageController);
+chatRouter.post(
+  "/media",
+  chatMediaUpload.array("files", 6),
+  uploadChatMediaController,
+);
+chatRouter.post("/conversations/:conversationId/pin", pinConversationController);
+chatRouter.post("/conversations/:conversationId/mute", muteConversationController);
 chatRouter.delete("/conversations/:conversationId/clear", clearConversationController);
 chatRouter.put("/messages/:messageId", editMessageController);
 chatRouter.delete("/messages/:messageId", deleteMessageForSelfController);

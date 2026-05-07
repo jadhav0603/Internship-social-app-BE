@@ -1,3 +1,4 @@
+import { ensureDatabaseConnection, isDatabaseReady } from "../config/database.js";
 import User from "../models/userModel.js";
 
 const getPrimaryProvider = (firebaseUser = {}) => {
@@ -30,6 +31,10 @@ const normalizeDisplayName = (displayName) =>
   typeof displayName === "string" ? displayName.trim() : "";
 
 export const syncFirebaseUser = async (firebaseUser, options = {}) => {
+  if (!isDatabaseReady()) {
+    await ensureDatabaseConnection();
+  }
+
   const requestedDisplayName = normalizeDisplayName(options.displayName);
   const update = {
     firebaseUid: firebaseUser.uid,
@@ -59,6 +64,10 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
 };
 
 export const updateUserFcmToken = async (firebaseUid, fcmToken) => {
+  if (!isDatabaseReady()) {
+    await ensureDatabaseConnection();
+  }
+
   const user = await User.findOneAndUpdate(
     { firebaseUid },
     { $set: { fcmToken: normalizeFcmToken(fcmToken) } },
@@ -73,6 +82,10 @@ export const updateUserFcmToken = async (firebaseUid, fcmToken) => {
 };
 
 export const getUserProfileByFirebaseUid = async (firebaseUid) => {
+  if (!isDatabaseReady()) {
+    await ensureDatabaseConnection();
+  }
+
   const user = await User.findOne({ firebaseUid });
 
   if (!user) {

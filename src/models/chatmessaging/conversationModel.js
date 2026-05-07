@@ -26,6 +26,22 @@ const participantStateSchema = new Schema(
       type: Date,
       default: null,
     },
+    lastDeliveredMessageAt: {
+      type: Date,
+      default: null,
+    },
+    isPinned: {
+      type: Boolean,
+      default: false,
+    },
+    isMutedMessages: {
+      type: Boolean,
+      default: false,
+    },
+    isMutedCalls: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     _id: false,

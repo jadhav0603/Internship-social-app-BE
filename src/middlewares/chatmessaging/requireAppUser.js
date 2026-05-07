@@ -1,3 +1,4 @@
+import { ensureDatabaseConnection, isDatabaseReady } from "../../config/database.js";
 import User from "../../models/userModel.js";
 
 export const requireAppUser = async (req, res, next) => {
@@ -9,6 +10,10 @@ export const requireAppUser = async (req, res, next) => {
         success: false,
         message: "Missing authenticated user context.",
       });
+    }
+
+    if (!isDatabaseReady()) {
+      await ensureDatabaseConnection();
     }
 
     const user = await User.findOne({ firebaseUid });

@@ -21,7 +21,17 @@ const messageVisibilitySchema = new Schema(
 
 const attachmentSchema = new Schema(
   {
+    kind: {
+      type: String,
+      enum: ["image", "video", "file"],
+      default: "image",
+    },
     url: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    thumbnailUrl: {
       type: String,
       trim: true,
       default: "",
@@ -40,6 +50,31 @@ const attachmentSchema = new Schema(
       type: Number,
       default: 0,
       min: 0,
+    },
+    width: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    height: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    duration: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    publicId: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    resourceType: {
+      type: String,
+      trim: true,
+      default: "image",
     },
   },
   {
@@ -69,7 +104,7 @@ const messageSchema = new Schema(
     },
     type: {
       type: String,
-      enum: ["text", "media", "system"],
+      enum: ["text", "media", "image", "emoji", "system"],
       default: "text",
     },
     text: {
@@ -115,6 +150,7 @@ messageSchema.index({ conversationId: 1, sessionId: 1, createdAt: -1, _id: -1 })
 messageSchema.index({ "visibility.userId": 1, createdAt: -1 });
 messageSchema.index({ normalizedText: "text" });
 
-const Message = mongoose.models.Message || mongoose.model("Message", messageSchema);
+const Message =
+  mongoose.models.Message || mongoose.model("Message", messageSchema);
 
 export default Message;

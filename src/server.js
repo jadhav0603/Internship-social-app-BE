@@ -10,6 +10,7 @@ const startServer = async () => {
     await connectDatabase();
   } catch (error) {
     console.error("MongoDB connection failed:", error.message);
+    process.exit(1);
   }
 
   if (isFirebaseAdminConfigured()) {

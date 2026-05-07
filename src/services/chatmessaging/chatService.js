@@ -56,6 +56,14 @@ const buildMessagePreview = (message) => {
     return "Message deleted";
   }
 
+  if (message.type === "emoji") {
+    return message.text.slice(0, 80);
+  }
+
+  if (message.type === "image") {
+    return message.text ? message.text.slice(0, 160) : "Photo";
+  }
+
   if (message.type === "text") {
     return message.text.slice(0, 160);
   }
@@ -89,6 +97,9 @@ const toConversationSummary = (conversation, currentUserId, usersById, visibleLa
   const state = getParticipantState(conversation, currentUserId);
   const otherParticipantId = conversation.participants.find((participantId) => !idsEqual(participantId, currentUserId));
   const otherParticipant = usersById.get(String(otherParticipantId));
+  const otherParticipantState = otherParticipantId
+    ? getParticipantState(conversation, otherParticipantId)
+    : null;
 
   return {
     id: conversation._id.toString(),
@@ -120,6 +131,8 @@ const toConversationSummary = (conversation, currentUserId, usersById, visibleLa
     unreadCount: state?.unreadCount || 0,
     isVisible: state?.isVisible ?? true,
     clearedAt: state?.clearedAt || null,
+    otherParticipantLastReadAt: otherParticipantState?.lastReadMessageAt || null,
+    otherParticipantLastDeliveredAt: otherParticipantState?.lastDeliveredMessageAt || null,
     createdAt: conversation.createdAt,
     updatedAt: conversation.updatedAt,
   };
@@ -137,8 +150,25 @@ const toSessionResponse = (session) => ({
   updatedAt: session.updatedAt,
 });
 
-const toMessageResponse = (message, currentUserId) => {
+const toMessageResponse = (message, currentUserId, conversation = null) => {
   const selfVisibility = getMessageVisibility(message, currentUserId);
+  const otherParticipantState = conversation
+    ? conversation.participantStates.find((state) => !idsEqual(state.userId, currentUserId))
+    : null;
+  const seenAt =
+    otherParticipantState?.lastReadMessageAt &&
+    idsEqual(message.senderId, currentUserId) &&
+    new Date(otherParticipantState.lastReadMessageAt).getTime() >=
+      new Date(message.createdAt).getTime()
+      ? otherParticipantState.lastReadMessageAt
+      : null;
+  const deliveredAt =
+    otherParticipantState?.lastDeliveredMessageAt &&
+    idsEqual(message.senderId, currentUserId) &&
+    new Date(otherParticipantState.lastDeliveredMessageAt).getTime() >=
+      new Date(message.createdAt).getTime()
+      ? otherParticipantState.lastDeliveredMessageAt
+      : null;
 
   return {
     id: message._id.toString(),
@@ -152,6 +182,9 @@ const toMessageResponse = (message, currentUserId) => {
     deletedForEveryoneAt: message.deletedForEveryoneAt,
     deletedForEveryoneBy: message.deletedForEveryoneBy ? message.deletedForEveryoneBy.toString() : null,
     deletedForSelfAt: selfVisibility?.deletedForSelfAt || null,
+    deliveryStatus: seenAt ? "seen" : deliveredAt ? "received" : "sent",
+    deliveredAt,
+    seenAt,
     createdAt: message.createdAt,
     updatedAt: message.updatedAt,
   };
@@ -251,7 +284,48 @@ const restoreParticipantState = (conversation, userId, options = {}) => {
 
   if (options.markReadAt) {
     state.lastReadMessageAt = options.markReadAt;
+    state.lastDeliveredMessageAt = options.markReadAt;
   }
+};
+
+const hasUnreadMessagesForParticipant = (conversation, userId, lastReadAt = null) => {
+  const participantState = getParticipantState(conversation, userId);
+  const lastMessageCreatedAt = conversation.lastMessage?.createdAt || null;
+  const lastMessageSenderId = conversation.lastMessage?.senderId || null;
+
+  if (participantState?.unreadCount > 0) {
+    return true;
+  }
+
+  if (!lastMessageCreatedAt || !lastMessageSenderId || idsEqual(lastMessageSenderId, userId)) {
+    return false;
+  }
+
+  if (!lastReadAt) {
+    return true;
+  }
+
+  return new Date(lastMessageCreatedAt).getTime() > new Date(lastReadAt).getTime();
+};
+
+const updateParticipantDeliveryState = (conversation, userId, deliveredAt) => {
+  const state = getParticipantState(conversation, userId);
+
+  if (!state) {
+    return false;
+  }
+
+  const nextDeliveredAt = deliveredAt ? new Date(deliveredAt) : new Date();
+
+  if (
+    state.lastDeliveredMessageAt &&
+    new Date(state.lastDeliveredMessageAt).getTime() >= nextDeliveredAt.getTime()
+  ) {
+    return false;
+  }
+
+  state.lastDeliveredMessageAt = nextDeliveredAt;
+  return true;
 };
 
 const restoreSessionVisibilityForAll = (session, participantIds) => {
@@ -521,7 +595,18 @@ export const openConversation = async (currentUser, conversationId, query = {}) 
 
   const participantState = getParticipantState(conversation, currentUser._id);
   const clearedAt = participantState?.clearedAt || null;
-  restoreParticipantState(conversation, currentUser._id, { resetUnreadCount: true, markReadAt: new Date() });
+  const previousReadAt = participantState?.lastReadMessageAt || null;
+  const nextReadAt = new Date();
+  const shouldUpdateReadState = hasUnreadMessagesForParticipant(
+    conversation,
+    currentUser._id,
+    previousReadAt,
+  );
+
+  restoreParticipantState(conversation, currentUser._id, {
+    resetUnreadCount: true,
+    markReadAt: shouldUpdateReadState ? nextReadAt : undefined,
+  });
   await conversation.save();
 
   const [usersById, sessionsResult, messagesResult, visibleLastMessage] = await Promise.all([
@@ -535,6 +620,81 @@ export const openConversation = async (currentUser, conversationId, query = {}) 
     conversation: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
     sessions: sessionsResult,
     messages: messagesResult,
+    readState: {
+      updated: shouldUpdateReadState,
+      lastReadAt: shouldUpdateReadState ? nextReadAt : previousReadAt,
+    },
+  };
+};
+
+export const markConversationAsRead = async (currentUser, conversationId, readAt = new Date()) => {
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
+  const participantState = getParticipantState(conversation, currentUser._id);
+
+  if (!participantState) {
+    throw new Error("Conversation state not found for current user.");
+  }
+
+  const nextReadAt = new Date(readAt);
+  const previousReadAt = participantState.lastReadMessageAt || null;
+  const didUpdate =
+    hasUnreadMessagesForParticipant(conversation, currentUser._id, previousReadAt) &&
+    (!previousReadAt || new Date(previousReadAt).getTime() < nextReadAt.getTime());
+
+  restoreParticipantState(conversation, currentUser._id, {
+    resetUnreadCount: true,
+    markReadAt: nextReadAt,
+  });
+
+  await conversation.save();
+
+  const usersById = await loadParticipantUsers(conversation.participants);
+  const visibleLastMessage = await findLatestVisibleMessage(conversation, currentUser._id);
+
+  return {
+    conversation,
+    summary: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
+    updated: didUpdate,
+    lastReadAt: nextReadAt,
+  };
+};
+
+export const markConversationAsDelivered = async (
+  currentUser,
+  conversationId,
+  deliveredAt = new Date(),
+) => {
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
+  const didUpdate = updateParticipantDeliveryState(
+    conversation,
+    currentUser._id,
+    deliveredAt,
+  );
+
+  if (!didUpdate) {
+    const usersById = await loadParticipantUsers(conversation.participants);
+    const visibleLastMessage = await findLatestVisibleMessage(conversation, currentUser._id);
+
+    return {
+      conversation,
+      summary: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
+      updated: false,
+      lastDeliveredAt: conversation.participantStates.find((state) =>
+        idsEqual(state.userId, currentUser._id),
+      )?.lastDeliveredMessageAt || null,
+    };
+  }
+
+  await conversation.save();
+
+  const usersById = await loadParticipantUsers(conversation.participants);
+  const visibleLastMessage = await findLatestVisibleMessage(conversation, currentUser._id);
+
+  return {
+    conversation,
+    summary: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
+    updated: true,
+    lastDeliveredAt: deliveredAt,
   };
 };
 
@@ -628,7 +788,9 @@ export const listMessagesForConversation = async (
   const pageItems = hasMore ? messages.slice(0, limit) : messages;
 
   return {
-    items: pageItems.map((message) => toMessageResponse(message, currentUser._id)).reverse(),
+    items: pageItems
+      .map((message) => toMessageResponse(message, currentUser._id, conversation))
+      .reverse(),
     nextCursor: hasMore ? pageItems[pageItems.length - 1]._id.toString() : null,
   };
 };
@@ -644,8 +806,61 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
   const conversation = await getConversationDocumentForUser(currentUser, conversationId);
 
   const text = normalizeMessageText(payload.text);
-  const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
-  const type = payload.type === "media" ? "media" : "text";
+  const attachments = Array.isArray(payload.attachments)
+    ? payload.attachments
+        .filter((attachment) => attachment && typeof attachment === "object")
+        .map((attachment) => ({
+          kind:
+            attachment.kind === "video" || attachment.kind === "file"
+              ? attachment.kind
+              : "image",
+          url: typeof attachment.url === "string" ? attachment.url.trim() : "",
+          thumbnailUrl:
+            typeof attachment.thumbnailUrl === "string"
+              ? attachment.thumbnailUrl.trim()
+              : "",
+          mimeType:
+            typeof attachment.mimeType === "string"
+              ? attachment.mimeType.trim()
+              : "",
+          fileName:
+            typeof attachment.fileName === "string"
+              ? attachment.fileName.trim()
+              : "",
+          size: Number(attachment.size || 0),
+          width: attachment.width ? Number(attachment.width) : null,
+          height: attachment.height ? Number(attachment.height) : null,
+          duration: attachment.duration ? Number(attachment.duration) : null,
+          publicId:
+            typeof attachment.publicId === "string"
+              ? attachment.publicId.trim()
+              : "",
+          resourceType:
+            typeof attachment.resourceType === "string"
+              ? attachment.resourceType.trim()
+              : "image",
+        }))
+        .filter((attachment) => attachment.url)
+    : [];
+  const isEmojiMessage =
+    payload.type === "emoji" ||
+    (typeof payload.text === "string" &&
+      text &&
+      !attachments.length &&
+      /^\p{Emoji_Presentation}|\p{Extended_Pictographic}/u.test(
+        text.replace(/\s+/g, ""),
+      ));
+  const type = attachments.length
+    ? attachments.every((attachment) => attachment.kind === "image")
+      ? text
+        ? "media"
+        : "image"
+      : "media"
+    : isEmojiMessage
+    ? "emoji"
+    : payload.type === "media"
+    ? "media"
+    : "text";
 
   if (!text && attachments.length === 0) {
     throw new Error("Message text or attachments are required.");
@@ -703,6 +918,7 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
     if (idsEqual(state.userId, currentUser._id)) {
       state.unreadCount = 0;
       state.lastReadMessageAt = message.createdAt;
+      state.lastDeliveredMessageAt = message.createdAt;
       return;
     }
 
@@ -713,7 +929,7 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
 
   return {
     session: toSessionResponse(session),
-    message: toMessageResponse(message, currentUser._id),
+    message: toMessageResponse(message, currentUser._id, conversation),
   };
 };
 
@@ -750,7 +966,7 @@ export const editMessage = async (currentUser, messageId, payload = {}) => {
     await conversation.save();
   }
 
-  return toMessageResponse(message, currentUser._id);
+  return toMessageResponse(message, currentUser._id, conversation);
 };
 
 export const deleteMessageForSelf = async (currentUser, messageId) => {
@@ -884,5 +1100,47 @@ export const clearConversationForSelf = async (currentUser, conversationId) => {
   return {
     conversationId: conversation._id.toString(),
     clearedAt: participantState.clearedAt,
+  };
+};
+
+export const pinConversationForSelf = async (currentUser, conversationId) => {
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
+  const participantState = getParticipantState(conversation, currentUser._id);
+
+  if (!participantState) {
+    throw new Error("Conversation state not found.");
+  }
+
+  participantState.isPinned = !participantState.isPinned;
+  await conversation.save();
+
+  return {
+    conversationId: conversation._id.toString(),
+    isPinned: participantState.isPinned,
+  };
+};
+
+export const muteConversationForSelf = async (currentUser, conversationId, type) => {
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
+  const participantState = getParticipantState(conversation, currentUser._id);
+
+  if (!participantState) {
+    throw new Error("Conversation state not found.");
+  }
+
+  if (type === "messages") {
+    participantState.isMutedMessages = !participantState.isMutedMessages;
+  } else if (type === "calls") {
+    participantState.isMutedCalls = !participantState.isMutedCalls;
+  } else {
+    throw new Error("Invalid mute type.");
+  }
+
+  await conversation.save();
+
+  return {
+    conversationId: conversation._id.toString(),
+    isMutedMessages: participantState.isMutedMessages,
+    isMutedCalls: participantState.isMutedCalls,
   };
 };

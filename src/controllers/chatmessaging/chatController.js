@@ -7,20 +7,31 @@ import {
   editMessage,
   listChatUsers,
   listConversations,
+  muteConversationForSelf,
   openConversation,
+  pinConversationForSelf,
   sendMessage,
   startConversation,
 } from "../../services/chatmessaging/chatService.js";
+import {uploadChatImages} from "../../services/chatmessaging/chatMediaService.js";
 
 const handleChatError = (res, error) => {
   const message = error.message || "Chat operation failed.";
   let statusCode = 500;
 
-  if (message.startsWith("Invalid ") || message.includes("required") || message.includes("cannot")) {
+  if (
+    message.startsWith("Invalid ") ||
+    message.includes("required") ||
+    message.includes("cannot") ||
+    message.includes("Only image uploads")
+  ) {
     statusCode = 400;
   } else if (message.includes("not found")) {
     statusCode = 404;
-  } else if (message.includes("Only the sender") || message.includes("not a participant")) {
+  } else if (
+    message.includes("Only the sender") ||
+    message.includes("not a participant")
+  ) {
     statusCode = 403;
   }
 
@@ -32,7 +43,10 @@ const handleChatError = (res, error) => {
 
 export const startConversationController = async (req, res) => {
   try {
-    const conversation = await startConversation(req.currentUser, req.body?.participantUserId);
+    const conversation = await startConversation(
+      req.currentUser,
+      req.body?.participantUserId,
+    );
 
     return res.status(200).json({
       success: true,
@@ -72,7 +86,11 @@ export const listChatUsersController = async (req, res) => {
 
 export const openConversationController = async (req, res) => {
   try {
-    const result = await openConversation(req.currentUser, req.params.conversationId, req.query);
+    const result = await openConversation(
+      req.currentUser,
+      req.params.conversationId,
+      req.query,
+    );
 
     return res.status(200).json({
       success: true,
@@ -85,7 +103,11 @@ export const openConversationController = async (req, res) => {
 
 export const createSessionController = async (req, res) => {
   try {
-    const session = await createSession(req.currentUser, req.params.conversationId, req.body);
+    const session = await createSession(
+      req.currentUser,
+      req.params.conversationId,
+      req.body,
+    );
 
     return res.status(201).json({
       success: true,
@@ -99,12 +121,32 @@ export const createSessionController = async (req, res) => {
 
 export const sendMessageController = async (req, res) => {
   try {
-    const result = await sendMessage(req.currentUser, req.params.conversationId, req.body);
+    const result = await sendMessage(
+      req.currentUser,
+      req.params.conversationId,
+      req.body,
+    );
 
     return res.status(201).json({
       success: true,
       message: "Message sent successfully.",
       data: result,
+    });
+  } catch (error) {
+    return handleChatError(res, error);
+  }
+};
+
+export const uploadChatMediaController = async (req, res) => {
+  try {
+    const attachments = await uploadChatImages(req.currentUser, req.files || []);
+
+    return res.status(201).json({
+      success: true,
+      message: "Media uploaded successfully.",
+      data: {
+        attachments,
+      },
     });
   } catch (error) {
     return handleChatError(res, error);
@@ -141,7 +183,10 @@ export const deleteMessageForSelfController = async (req, res) => {
 
 export const deleteMessageForEveryoneController = async (req, res) => {
   try {
-    const result = await deleteMessageForEveryone(req.currentUser, req.params.messageId);
+    const result = await deleteMessageForEveryone(
+      req.currentUser,
+      req.params.messageId,
+    );
 
     return res.status(200).json({
       success: true,
@@ -169,11 +214,44 @@ export const deleteSessionController = async (req, res) => {
 
 export const clearConversationController = async (req, res) => {
   try {
-    const result = await clearConversationForSelf(req.currentUser, req.params.conversationId);
+    const result = await clearConversationForSelf(
+      req.currentUser,
+      req.params.conversationId,
+    );
 
     return res.status(200).json({
       success: true,
       message: "Conversation cleared for current user.",
+      data: result,
+    });
+  } catch (error) {
+    return handleChatError(res, error);
+  }
+};
+
+export const pinConversationController = async (req, res) => {
+  try {
+    const result = await pinConversationForSelf(req.currentUser, req.params.conversationId);
+    return res.status(200).json({
+      success: true,
+      message: "Conversation pin toggled.",
+      data: result,
+    });
+  } catch (error) {
+    return handleChatError(res, error);
+  }
+};
+
+export const muteConversationController = async (req, res) => {
+  try {
+    const result = await muteConversationForSelf(
+      req.currentUser,
+      req.params.conversationId,
+      req.body.type,
+    );
+    return res.status(200).json({
+      success: true,
+      message: "Conversation mute toggled.",
       data: result,
     });
   } catch (error) {
