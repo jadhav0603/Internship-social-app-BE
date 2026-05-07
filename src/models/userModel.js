@@ -30,6 +30,22 @@ const userSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    profileImage: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    googlePhotoURL: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    bio: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 150,
+    },
     fcmToken: {
       type: String,
       trim: true,

@@ -43,6 +43,8 @@ const env = {
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || "",
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || "",
   cloudinaryUploadFolder: process.env.CLOUDINARY_UPLOAD_FOLDER || "social-app/posts",
+  cloudinaryChatFolder: process.env.CLOUDINARY_CHAT_FOLDER || "social-app/chat",
+  profilePicturesFolder: process.env.PROFILE_PICTURES || "profile_pictures",
 };
 
 export default env;
