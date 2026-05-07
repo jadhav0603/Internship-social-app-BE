@@ -3,6 +3,7 @@ import express from "express";
 import apiRouter from "./routes/index.js";
 import postRouter from "./routes/postRoutes.js";
 import uploadRouter from "./routes/uploadRoutes.js";
+import reelsRouter from "./routes/reelsRoutes.js";
 
 const app = express();
 
@@ -14,6 +15,7 @@ app.use(
 );
 app.use(express.json({ limit: "15mb" }));
 
+app.use("/api/reels", reelsRouter);
 app.use("/api", apiRouter);
 app.use("/api/upload", uploadRouter);
 app.use("/api/posts", postRouter);
