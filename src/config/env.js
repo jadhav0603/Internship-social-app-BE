@@ -22,6 +22,17 @@ const parseBoolean = (value, fallback = false) => {
   return fallback;
 };
 
+const parseCsv = (value, fallback = []) => {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+};
+
 const env = {
   nodeEnv: process.env.NODE_ENV || "development",
   port: parseNumber(process.env.PORT, 5000),
@@ -45,6 +56,10 @@ const env = {
   cloudinaryUploadFolder: process.env.CLOUDINARY_UPLOAD_FOLDER || "social-app/posts",
   cloudinaryChatFolder: process.env.CLOUDINARY_CHAT_FOLDER || "social-app/chat",
   profilePicturesFolder: process.env.PROFILE_PICTURES || "profile_pictures",
+  commentRateLimitWindowMs: parseNumber(process.env.COMMENT_RATE_LIMIT_WINDOW_MS, 60_000),
+  commentRateLimitMax: parseNumber(process.env.COMMENT_RATE_LIMIT_MAX, 8),
+  commentAutoHideReports: parseNumber(process.env.COMMENT_AUTO_HIDE_REPORTS, 5),
+  commentBlockedWords: parseCsv(process.env.COMMENT_BLOCKED_WORDS, []),
 };
 
 export default env;

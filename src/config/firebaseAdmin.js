@@ -1,5 +1,6 @@
 import admin from "firebase-admin";
 import env from "./env.js";
+import { normalizeFirebaseToken } from "../utils/authToken.js";
 
 const hasFirebaseConfig =
   Boolean(env.firebaseProjectId) &&
@@ -29,6 +30,12 @@ export const verifyFirebaseToken = async (token) => {
     throw new Error("Firebase Admin is not configured on the backend.");
   }
 
+  const normalizedToken = normalizeFirebaseToken(token);
+
+  if (!normalizedToken) {
+    throw new Error("Firebase ID token is empty after normalization.");
+  }
+
   initializeFirebaseAdmin();
-  return admin.auth().verifyIdToken(token);
+  return admin.auth().verifyIdToken(normalizedToken);
 };
