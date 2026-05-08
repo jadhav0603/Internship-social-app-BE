@@ -8,6 +8,7 @@ const router = Router();
 
 router.use("/auth", authRouter);
 router.use("/friends", friendRouter);
+router.use("/profile", profileRouter);
 router.use("/posts", postRouter);
 router.use("/profile", profileRouter);
 
