@@ -1,8 +1,8 @@
 import Post from "../models/postModel.js";
-import Like from "../models/likeModel.js";
-import Comment from "../models/commentModel.js";
-import Follow from "../models/followModel.js";
+import FriendRequest from "../models/friendRequestModel.js";
+import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
+import { sendFriendRequest, serviceErrorToResponse } from "../services/friendService.js";
 
 export const getReelsFeed = async (req, res) => {
   try {
@@ -11,8 +11,7 @@ export const getReelsFeed = async (req, res) => {
     const skip = (page - 1) * limit;
 
     const reels = await Post.find({
-      $or: [{ postType: "reel" }, { mediaType: "video" }],
-      isActive: true,
+      postType: "video",
     })
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -30,14 +29,25 @@ export const getReelsFeed = async (req, res) => {
       reels.map(async (reel) => {
         const reelId = reel._id;
 
-        const [isLiked, isFollowing] = await Promise.all([
-          currentUser
-            ? Like.exists({ post: reelId, user: currentUser._id })
-            : Promise.resolve(false),
-          currentUser && reel.author?._id
-            ? Follow.exists({ follower: currentUser._id, following: reel.author._id })
-            : Promise.resolve(false),
-        ]);
+        const authorId = reel.author?._id;
+        const existingConnection = currentUser && authorId
+          ? await Promise.all([
+              FriendRequest.exists({
+                senderId: currentUser._id,
+                receiverId: authorId,
+                status: "pending",
+              }),
+              Friendship.exists({
+                $or: [
+                  { userA: currentUser._id, userB: authorId },
+                  { userA: authorId, userB: currentUser._id },
+                ],
+              }),
+            ])
+          : [false, false];
+        const isFollowing = !!existingConnection[0] || !!existingConnection[1];
+          
+        const isLiked = false; // Dummy value for UI functionality
 
         return {
           ...reel,
@@ -76,7 +86,7 @@ export const getReelsFeed = async (req, res) => {
 
 export const uploadReel = async (req, res) => {
   try {
-    const { caption, mediaUrl, mediaType, media, location } = req.body;
+    const { caption, mediaUrl, media, location } = req.body;
     const firebaseUid = req.authUser.uid;
 
     const author = await User.findOne({ firebaseUid });
@@ -91,9 +101,8 @@ export const uploadReel = async (req, res) => {
       caption,
       location,
       mediaUrl,
-      mediaType: mediaType || "video",
       media,
-      postType: "reel",
+      postType: "video",
     });
 
     return res.status(201).json({
@@ -110,87 +119,19 @@ export const uploadReel = async (req, res) => {
 };
 
 export const likeReel = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const firebaseUid = req.authUser.uid;
-
-    const [user, post] = await Promise.all([
-      User.findOne({ firebaseUid }),
-      Post.findById(id),
-    ]);
-
-    if (!user || !post) {
-      return res.status(404).json({ success: false, message: "User or Reel not found." });
-    }
-
-    const existingLike = await Like.findOne({ post: post._id, user: user._id });
-
-    if (existingLike) {
-      await Like.findByIdAndDelete(existingLike._id);
-      post.likesCount = Math.max(0, post.likesCount - 1);
-    } else {
-      await Like.create({ post: post._id, user: user._id, firebaseUid });
-      post.likesCount += 1;
-    }
-
-    await post.save();
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        likesCount: post.likesCount,
-        isLiked: !existingLike,
-      },
-    });
-  } catch (error) {
-    console.error("[likeReel] Error:", error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || "Unable to like reel.",
-    });
-  }
+  // Dummy response for UI functionality as Like model is removed
+  return res.status(200).json({
+    success: true,
+    data: { isLiked: true },
+  });
 };
 
 export const commentOnReel = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { text } = req.body;
-    const firebaseUid = req.authUser.uid;
-
-    if (!text || !text.trim()) {
-      return res.status(400).json({ success: false, message: "Comment text is required." });
-    }
-
-    const [user, post] = await Promise.all([
-      User.findOne({ firebaseUid }),
-      Post.findById(id),
-    ]);
-
-    if (!user || !post) {
-      return res.status(404).json({ success: false, message: "User or Reel not found." });
-    }
-
-    const comment = await Comment.create({
-      post: post._id,
-      user: user._id,
-      firebaseUid,
-      text: text.trim(),
-    });
-
-    post.commentsCount += 1;
-    await post.save();
-
-    return res.status(201).json({
-      success: true,
-      data: comment,
-    });
-  } catch (error) {
-    console.error("[commentOnReel] Error:", error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || "Unable to comment on reel.",
-    });
-  }
+  // Dummy response for UI functionality as Comment model is removed
+  return res.status(201).json({
+    success: true,
+    data: { text: req.body.text },
+  });
 };
 
 export const shareReel = async (req, res) => {
@@ -221,44 +162,37 @@ export const shareReel = async (req, res) => {
 export const followUserFromReel = async (req, res) => {
   try {
     const { followingId } = req.body;
-    const firebaseUid = req.authUser.uid;
 
     if (!followingId) {
       return res.status(400).json({ success: false, message: "followingId is required." });
     }
 
-    const [follower, following] = await Promise.all([
-      User.findOne({ firebaseUid }),
-      User.findById(followingId),
-    ]);
+    const result = await sendFriendRequest(req.authUser.uid, followingId);
 
-    if (!follower || !following) {
-      return res.status(404).json({ success: false, message: "User not found." });
-    }
-
-    const existingFollow = await Follow.findOne({
-      follower: follower._id,
-      following: following._id,
-    });
-
-    if (existingFollow) {
-      await Follow.findByIdAndDelete(existingFollow._id);
-    } else {
-      await Follow.create({
-        follower: follower._id,
-        following: following._id,
-      });
-    }
-
-    return res.status(200).json({
+    return res.status(result.statusCode).json({
       success: true,
-      isFollowing: !existingFollow,
+      isFollowing: true,
+      message: result.message,
+      data: result.data,
     });
   } catch (error) {
     console.error("[followUserFromReel] Error:", error);
-    return res.status(500).json({
+    const failure = serviceErrorToResponse(error);
+
+    if (
+      failure.statusCode === 409 &&
+      ["Friend request is already pending.", "Users are already friends."].includes(failure.message)
+    ) {
+      return res.status(200).json({
+        success: true,
+        isFollowing: true,
+        message: failure.message,
+      });
+    }
+
+    return res.status(failure.statusCode).json({
       success: false,
-      message: error.message || "Unable to follow user.",
+      message: failure.message,
     });
   }
 };
