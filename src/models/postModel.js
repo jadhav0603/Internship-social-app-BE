@@ -53,6 +53,8 @@ const mediaSchema = new mongoose.Schema(
   },
 );
 
+const POST_TYPES = ["text", "image", "video"];
+
 const postSchema = new mongoose.Schema(
   {
     author: {
@@ -84,14 +86,11 @@ const postSchema = new mongoose.Schema(
       default: "",
       maxlength: 120,
     },
-    mediaUrl: {
+    postType: {
       type: String,
-      trim: true,
-      default: "",
-    },
-    mediaType: {
-      type: String,
-      enum: ["image", "video"],
+      enum: POST_TYPES,
+      required: true,
+      index: true,
     },
     privacy: {
       type: String,
@@ -100,6 +99,7 @@ const postSchema = new mongoose.Schema(
     },
     media: {
       type: mediaSchema,
+      default: null,
     },
     likesCount: {
       type: Number,
@@ -107,6 +107,11 @@ const postSchema = new mongoose.Schema(
       min: 0,
     },
     commentsCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    savesCount: {
       type: Number,
       default: 0,
       min: 0,
@@ -125,6 +130,31 @@ const postSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+postSchema.pre("validate", function validatePostContent() {
+  const caption = typeof this.caption === "string" ? this.caption.trim() : "";
+  const hasMedia = Boolean(this.media?.resourceType && this.media?.secureUrl);
+
+  if (!caption && !hasMedia) {
+    throw new Error("Post cannot be empty.");
+  }
+
+  if (this.postType === "text") {
+    if (hasMedia) {
+      throw new Error("Text posts cannot include media.");
+    }
+
+    return;
+  }
+
+  if (!hasMedia) {
+    throw new Error(`${this.postType} posts must include media.`);
+  }
+
+  if (this.media.resourceType !== this.postType) {
+    throw new Error("postType must match media.resourceType.");
+  }
+});
 
 postSchema.index({ createdAt: -1 });
 

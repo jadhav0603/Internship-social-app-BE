@@ -5,6 +5,7 @@ import env from "../config/env.js";
 const MAX_CAPTION_LENGTH = 500;
 const MAX_LOCATION_LENGTH = 120;
 const SUPPORTED_RESOURCE_TYPES = new Set(["image", "video"]);
+const SUPPORTED_POST_TYPES = new Set(["text", "image", "video"]);
 const SUPPORTED_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
 
 const normalizeText = (value = "") => String(value).trim();
@@ -60,6 +61,9 @@ const normalizePrivacy = (value = "public") => {
   return privacy;
 };
 
+const getPostTypeLabel = (postType = "") =>
+  postType ? `${postType.charAt(0).toUpperCase()}${postType.slice(1)}` : "Post";
+
 const normalizeMedia = (media = {}, fallbackMediaUrl = "", fallbackMediaType = "") => {
   const secureUrl = normalizeText(media.secureUrl) || normalizeText(fallbackMediaUrl);
   const resourceType = normalizeText(media.resourceType) || normalizeText(fallbackMediaType);
@@ -93,10 +97,58 @@ const normalizeMedia = (media = {}, fallbackMediaUrl = "", fallbackMediaType = "
   };
 };
 
+const inferStoredPostType = (post = {}) => {
+  const explicitPostType = normalizeText(post.postType);
+
+  if (SUPPORTED_POST_TYPES.has(explicitPostType)) {
+    return explicitPostType;
+  }
+
+  if (post.media?.resourceType && SUPPORTED_RESOURCE_TYPES.has(post.media.resourceType)) {
+    return post.media.resourceType;
+  }
+
+  const fallbackMediaType = normalizeText(post.mediaType);
+
+  if (SUPPORTED_RESOURCE_TYPES.has(fallbackMediaType)) {
+    return fallbackMediaType;
+  }
+
+  return "text";
+};
+
+const normalizePostType = (value = "", media = null) => {
+  const postType = normalizeText(value);
+
+  if (!postType) {
+    return media?.resourceType || "text";
+  }
+
+  if (!SUPPORTED_POST_TYPES.has(postType)) {
+    throw new Error("postType must be text, image, or video.");
+  }
+
+  if (postType !== "text" && media?.resourceType && media.resourceType !== postType) {
+    throw new Error("postType must match media.resourceType.");
+  }
+
+  if (postType === "text" && media) {
+    throw new Error("Text posts cannot include media.");
+  }
+
+  return postType;
+};
+
 const toPostResponse = (post, user) => {
   const hasMediaObject = Boolean(post.media?.resourceType && post.media?.secureUrl);
+  const postType = inferStoredPostType(post);
   const fallbackMediaType = normalizeText(post.mediaType);
   const fallbackMediaUrl = normalizeText(post.mediaUrl);
+  const resolvedMediaType = hasMediaObject ? post.media.resourceType : fallbackMediaType;
+  const resolvedMediaUrl = hasMediaObject ? post.media.secureUrl : fallbackMediaUrl;
+  const resolvedPublicId = hasMediaObject
+    ? post.media.publicId
+    : extractCloudinaryPublicId(fallbackMediaUrl);
   const mediaPreviewUrl = hasMediaObject
     ? post.media.resourceType === "video"
       ? post.media.thumbnailUrl || getVideoThumbnailUrl(post.media.publicId)
@@ -118,14 +170,34 @@ const toPostResponse = (post, user) => {
       avatarUrl: user?.photoURL || `https://i.pravatar.cc/150?u=${post.userId || post.firebaseUid}`,
       isVerified: Boolean(user?.emailVerified),
     },
+    postType,
     location: post.location,
     imageUrl: mediaPreviewUrl,
-    mediaUrl: hasMediaObject ? post.media.secureUrl : fallbackMediaUrl,
-    mediaType: hasMediaObject ? post.media.resourceType : fallbackMediaType || undefined,
+    mediaUrl: resolvedMediaUrl || undefined,
+    mediaType: resolvedMediaType || undefined,
     thumbnailUrl: mediaPreviewUrl,
     caption: post.caption,
+    media:
+      resolvedMediaType && resolvedMediaUrl
+        ? {
+            resourceType: resolvedMediaType,
+            secureUrl: resolvedMediaUrl,
+            publicId: resolvedPublicId,
+            thumbnailUrl: hasMediaObject
+              ? post.media.thumbnailUrl
+              : resolvedMediaType === "video"
+                ? getVideoThumbnailUrl(resolvedPublicId)
+                : resolvedMediaUrl,
+            format: hasMediaObject ? post.media.format : "",
+            width: hasMediaObject ? post.media.width : 0,
+            height: hasMediaObject ? post.media.height : 0,
+            duration: hasMediaObject ? post.media.duration : 0,
+            bytes: hasMediaObject ? post.media.bytes : 0,
+          }
+        : undefined,
     likesCount: post.likesCount,
     commentsCount: post.commentsCount,
+    savesCount: post.savesCount ?? 0,
     sharesCount: post.sharesCount,
     isLiked: false,
     isBookmarked: false,
@@ -147,15 +219,14 @@ export const createPost = async (firebaseUid, payload = {}) => {
     payload.media || mediaUrl
       ? normalizeMedia(payload.media, mediaUrl, mediaType)
       : null;
-  const normalizedMediaUrl = media?.secureUrl || mediaUrl;
-  const normalizedMediaType = media?.resourceType || mediaType;
+  const postType = normalizePostType(payload.postType, media);
 
-  if (!caption && !normalizedMediaUrl) {
-    throw new Error("Caption or mediaUrl is required.");
+  if (!caption && !media) {
+    throw new Error("Caption or media is required.");
   }
 
-  if (normalizedMediaUrl && !normalizedMediaType) {
-    throw new Error("mediaType is required when mediaUrl is provided.");
+  if (postType !== "text" && !media) {
+    throw new Error(`${getPostTypeLabel(postType)} posts must include media.`);
   }
 
   if (caption.length > MAX_CAPTION_LENGTH) {
@@ -171,8 +242,7 @@ export const createPost = async (firebaseUid, payload = {}) => {
     userId: firebaseUid,
     caption,
     location,
-    mediaUrl: normalizedMediaUrl,
-    mediaType: normalizedMediaType || undefined,
+    postType,
     privacy,
     media: media || undefined,
   };
