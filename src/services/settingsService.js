@@ -1,11 +1,13 @@
 import {
   revokeFirebaseRefreshTokens,
+  updateFirebaseUserEmail,
   updateFirebaseUserPassword,
 } from "../config/firebaseAdmin.js";
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
 
 const USERNAME_REGEX = /^[a-z0-9._]{3,30}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WEBSITE_REGEX = /^https?:\/\/.+/i;
 const TIME_HH_MM_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DAY_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -73,30 +75,46 @@ const ensureSettings = async (userId) => {
   return settings;
 };
 
-const toSettingsResponse = (user, settings) => ({
-  user: {
-    id: user._id.toString(),
-    firebaseUid: user.firebaseUid,
-    email: user.email,
-    displayName: user.displayName,
-    photoURL: user.photoURL,
-    emailVerified: user.emailVerified,
-  },
-  settings: {
-    profile: settings.profile,
-    privacy: settings.privacy,
-    preferences: settings.preferences,
-    notifications: settings.notifications,
-    security: settings.security,
-    timeManagement: settings.timeManagement,
-    timeUsage: {
-      dailySeconds: Object.fromEntries(settings.timeUsage?.dailySeconds || []),
-      updatedAt: settings.timeUsage?.updatedAt || null,
+const toBlockedAccountsResponse = (blockedAccounts = []) =>
+  blockedAccounts
+    .map((entry) => ({
+      id: entry?._id?.toString() || "",
+      username: entry?.username || "",
+      blockedAt: entry?.blockedAt || null,
+    }))
+    .filter((entry) => entry.id && entry.username);
+
+const toSettingsResponse = (user, settings) => {
+  const resolvedPhotoURL = user.photoURL || user.profileImage || user.googlePhotoURL || "";
+
+  return {
+    user: {
+      id: user._id.toString(),
+      firebaseUid: user.firebaseUid,
+      email: user.email,
+      displayName: user.displayName,
+      photoURL: resolvedPhotoURL,
+      emailVerified: user.emailVerified,
+      createdAt: user.createdAt || null,
+      updatedAt: user.updatedAt || null,
     },
-    createdAt: settings.createdAt,
-    updatedAt: settings.updatedAt,
-  },
-});
+    settings: {
+      profile: settings.profile,
+      privacy: settings.privacy,
+      preferences: settings.preferences,
+      notifications: settings.notifications,
+      security: settings.security,
+      timeManagement: settings.timeManagement,
+      timeUsage: {
+        dailySeconds: Object.fromEntries(settings.timeUsage?.dailySeconds || []),
+        updatedAt: settings.timeUsage?.updatedAt || null,
+      },
+      blockedAccounts: toBlockedAccountsResponse(settings.blockedAccounts),
+      createdAt: settings.createdAt,
+      updatedAt: settings.updatedAt,
+    },
+  };
+};
 
 const isRecentSignIn = (authTimeSeconds, maxAgeMinutes = 5) => {
   if (!authTimeSeconds) {
@@ -113,6 +131,17 @@ const buildProfileUpdate = (payload = {}) => {
 
   if (payload.displayName !== undefined) {
     userUpdate.displayName = sanitizeString(payload.displayName, 80);
+  }
+
+  if (payload.email !== undefined) {
+    const email = sanitizeString(payload.email, 320).toLowerCase();
+    if (!email) {
+      throw httpError(400, "email cannot be empty.");
+    }
+    if (!EMAIL_REGEX.test(email)) {
+      throw httpError(400, "email must be a valid email address.");
+    }
+    userUpdate.email = email;
   }
 
   if (payload.photoURL !== undefined) {
@@ -175,6 +204,11 @@ const buildProfileUpdate = (payload = {}) => {
 const buildPrivacyUpdate = (payload = {}) => {
   const updates = {};
 
+  if (payload.privateAccount !== undefined) {
+    const privateAccount = parseBoolean(payload.privateAccount, "privateAccount");
+    updates["privacy.accountVisibility"] = privateAccount ? "private" : "public";
+  }
+
   if (payload.accountVisibility !== undefined) {
     updates["privacy.accountVisibility"] = ensureAllowedValue(
       payload.accountVisibility,
@@ -206,12 +240,21 @@ const buildPrivacyUpdate = (payload = {}) => {
     );
   }
 
+  if (payload.allowMentions !== undefined) {
+    const allowMentions = parseBoolean(payload.allowMentions, "allowMentions");
+    updates["privacy.allowMentionsFrom"] = allowMentions ? "everyone" : "no_one";
+  }
+
   if (payload.allowTagsFrom !== undefined) {
     updates["privacy.allowTagsFrom"] = ensureAllowedValue(
       payload.allowTagsFrom,
       ["everyone", "followers", "no_one"],
       "allowTagsFrom",
     );
+  }
+
+  if (payload.personalizedAds !== undefined) {
+    updates["privacy.personalizedAds"] = parseBoolean(payload.personalizedAds, "personalizedAds");
   }
 
   return updates;
@@ -390,6 +433,25 @@ const sanitizeUsageByDaySeconds = (usageByDaySeconds) => {
   return sanitized;
 };
 
+const escapeRegex = (value = "") => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const normalizeBlockedName = (name) => {
+  if (typeof name !== "string") {
+    throw httpError(400, "name must be a string.");
+  }
+
+  const cleaned = name.trim().replace(/^@+/, "");
+  if (!cleaned) {
+    throw httpError(400, "name is required.");
+  }
+
+  if (cleaned.length > 80) {
+    throw httpError(400, "name must be at most 80 characters.");
+  }
+
+  return cleaned;
+};
+
 const applySettingsUpdate = async (authUser, buildUpdate, payload) => {
   const user = await ensureUser(authUser);
   await ensureSettings(user._id);
@@ -425,6 +487,14 @@ export const updateProfileSettings = async (authUser, payload = {}) => {
   const settings = await ensureSettings(user._id);
 
   const { userUpdate, settingsUpdate } = buildProfileUpdate(payload);
+
+  if (
+    Object.prototype.hasOwnProperty.call(userUpdate, "email") &&
+    userUpdate.email !== user.email
+  ) {
+    await updateFirebaseUserEmail(authUser.uid, userUpdate.email);
+    userUpdate.emailVerified = false;
+  }
 
   let latestUser = user;
   if (Object.keys(userUpdate).length > 0) {
@@ -537,11 +607,123 @@ export const syncTimeUsageSnapshot = async (authUser, payload = {}) => {
   };
 };
 
+export const getBlockedAccounts = async (authUser) => {
+  const user = await ensureUser(authUser);
+  const settings = await ensureSettings(user._id);
+  return toBlockedAccountsResponse(settings.blockedAccounts);
+};
+
+export const blockAccount = async (authUser, payload = {}) => {
+  const requestedName = normalizeBlockedName(payload.name ?? payload.username ?? "");
+  const user = await ensureUser(authUser);
+  const settings = await ensureSettings(user._id);
+  const blockedAccounts = settings.blockedAccounts || [];
+
+  const requestedNameRegex = new RegExp(`^${escapeRegex(requestedName)}$`, "i");
+  const requestedEmail = requestedName.toLowerCase();
+  const requestedNameLower = requestedName.toLowerCase();
+  const matchedUsers = await User.find({
+    $or: [{ displayName: requestedNameRegex }, { email: requestedEmail }],
+  })
+    .limit(5)
+    .sort({ createdAt: 1 });
+
+  if (!matchedUsers || matchedUsers.length === 0) {
+    throw httpError(404, "No account found with that name.");
+  }
+
+  const emailMatch = matchedUsers.find(
+    (entry) => (entry.email || "").trim().toLowerCase() === requestedEmail,
+  );
+
+  const displayNameMatches = matchedUsers.filter(
+    (entry) => (entry.displayName || "").trim().toLowerCase() === requestedNameLower,
+  );
+
+  if (!emailMatch && displayNameMatches.length > 1) {
+    throw httpError(409, "Multiple accounts found with that name. Use email to block exact account.");
+  }
+
+  const matchedUser = emailMatch || displayNameMatches[0];
+
+  if (!matchedUser) {
+    throw httpError(404, "No account found with that name.");
+  }
+
+  if (matchedUser.firebaseUid === authUser.uid) {
+    throw httpError(400, "You cannot block your own account.");
+  }
+
+  const blockedName = (matchedUser.displayName || requestedName).trim();
+  const blockedNameLower = blockedName.toLowerCase();
+
+  const existing = blockedAccounts.some(
+    (entry) => (entry.username || "").trim().toLowerCase() === blockedNameLower,
+  );
+  if (existing) {
+    throw httpError(409, "This account is already blocked.");
+  }
+
+  blockedAccounts.unshift({
+    username: blockedName,
+    blockedAt: new Date(),
+  });
+
+  settings.set("blockedAccounts", blockedAccounts);
+  await settings.save();
+  return toBlockedAccountsResponse(settings.blockedAccounts);
+};
+
+export const unblockAccount = async (authUser, blockedAccountId) => {
+  if (typeof blockedAccountId !== "string" || !blockedAccountId.trim()) {
+    throw httpError(400, "blockedAccountId is required.");
+  }
+
+  const user = await ensureUser(authUser);
+  const settings = await ensureSettings(user._id);
+  const currentBlocked = settings.blockedAccounts || [];
+  const nextBlocked = currentBlocked.filter(
+    (entry) => entry._id?.toString() !== blockedAccountId,
+  );
+
+  if (nextBlocked.length === currentBlocked.length) {
+    throw httpError(404, "Blocked account not found.");
+  }
+
+  settings.set("blockedAccounts", nextBlocked);
+  await settings.save();
+
+  return toBlockedAccountsResponse(settings.blockedAccounts);
+};
+
 export const changePassword = async (authUser, payload = {}) => {
+  const currentPassword = payload?.currentPassword;
   const newPassword = payload?.newPassword;
+  const confirmPassword = payload?.confirmPassword;
+
+  if (typeof currentPassword !== "string" || !currentPassword.trim()) {
+    throw httpError(400, "currentPassword is required.");
+  }
 
   if (typeof newPassword !== "string" || newPassword.trim().length < 8) {
     throw httpError(400, "newPassword must be at least 8 characters long.");
+  }
+
+  if (typeof confirmPassword !== "string" || !confirmPassword.trim()) {
+    throw httpError(400, "confirmPassword is required.");
+  }
+
+  if (newPassword.trim() !== confirmPassword.trim()) {
+    throw httpError(400, "newPassword and confirmPassword do not match.");
+  }
+
+  if (currentPassword.trim() === newPassword.trim()) {
+    throw httpError(400, "New password must be different from current password.");
+  }
+
+  const signInProvider = authUser?.firebase?.sign_in_provider || "password";
+  if (signInProvider !== "password") {
+    throw httpError(400, "Password changes are only supported for password accounts.");
   }
 
   if (!isRecentSignIn(authUser.auth_time)) {

@@ -1,11 +1,14 @@
 import { Router } from "express";
 import {
+  blockAuthenticatedUserAccount,
   changeAuthenticatedUserPassword,
+  getAuthenticatedUserBlockedAccounts,
   getAuthenticatedUserSettings,
   getAuthenticatedUserTimeManagement,
   logoutAuthenticatedUser,
   syncAuthenticatedUserTimeUsageSnapshot,
   syncAuthenticatedUserTimeUsageSession,
+  unblockAuthenticatedUserAccount,
   updateAuthenticatedUserNotificationSettings,
   updateAuthenticatedUserPreferenceSettings,
   updateAuthenticatedUserPrivacySettings,
@@ -27,6 +30,9 @@ settingsRouter.get("/time-management", getAuthenticatedUserTimeManagement);
 settingsRouter.put("/time-management", updateAuthenticatedUserTimeManagementSettings);
 settingsRouter.post("/time-management/usage", syncAuthenticatedUserTimeUsageSession);
 settingsRouter.post("/time-management/usage/snapshot", syncAuthenticatedUserTimeUsageSnapshot);
+settingsRouter.get("/blocked", getAuthenticatedUserBlockedAccounts);
+settingsRouter.post("/blocked", blockAuthenticatedUserAccount);
+settingsRouter.delete("/blocked/:blockedAccountId", unblockAuthenticatedUserAccount);
 settingsRouter.put("/password", changeAuthenticatedUserPassword);
 settingsRouter.post("/logout", logoutAuthenticatedUser);
 

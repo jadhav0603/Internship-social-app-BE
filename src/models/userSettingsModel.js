@@ -25,6 +25,14 @@ const timeManagementSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const blockedAccountSchema = new mongoose.Schema(
+  {
+    username: { type: String, required: true, trim: true },
+    blockedAt: { type: Date, default: Date.now },
+  },
+  { _id: true },
+);
+
 const timeUsageSchema = new mongoose.Schema(
   {
     dailySeconds: {
@@ -63,6 +71,7 @@ const settingsSchema = new mongoose.Schema(
       allowCommentsFrom: { type: String, enum: sharedAudienceEnum, default: "everyone" },
       allowMentionsFrom: { type: String, enum: sharedAudienceEnum, default: "everyone" },
       allowTagsFrom: { type: String, enum: sharedAudienceEnum, default: "everyone" },
+      personalizedAds: { type: Boolean, default: false },
     },
     preferences: {
       darkMode: { type: Boolean, default: false },
@@ -83,6 +92,10 @@ const settingsSchema = new mongoose.Schema(
     timeUsage: {
       type: timeUsageSchema,
       default: () => ({}),
+    },
+    blockedAccounts: {
+      type: [blockedAccountSchema],
+      default: () => [],
     },
   },
   {

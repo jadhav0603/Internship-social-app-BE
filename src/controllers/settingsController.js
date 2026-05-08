@@ -1,10 +1,13 @@
 import {
+  blockAccount,
   changePassword,
+  getBlockedAccounts,
   getTimeManagementData,
   getMySettings,
   logoutFromAllSessions,
   syncTimeUsageSnapshot,
   syncTimeUsageSession,
+  unblockAccount,
   updateNotificationSettings,
   updatePreferenceSettings,
   updatePrivacySettings,
@@ -130,6 +133,44 @@ export const syncAuthenticatedUserTimeUsageSnapshot = async (req, res) => {
     });
   } catch (error) {
     return sendError(res, error, "Failed to sync time usage snapshot.");
+  }
+};
+
+export const getAuthenticatedUserBlockedAccounts = async (req, res) => {
+  try {
+    const data = await getBlockedAccounts(req.authUser);
+    return res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    return sendError(res, error, "Failed to fetch blocked accounts.");
+  }
+};
+
+export const blockAuthenticatedUserAccount = async (req, res) => {
+  try {
+    const data = await blockAccount(req.authUser, req.body);
+    return res.status(200).json({
+      success: true,
+      message: "Account blocked successfully.",
+      data,
+    });
+  } catch (error) {
+    return sendError(res, error, "Failed to block account.");
+  }
+};
+
+export const unblockAuthenticatedUserAccount = async (req, res) => {
+  try {
+    const data = await unblockAccount(req.authUser, req.params.blockedAccountId);
+    return res.status(200).json({
+      success: true,
+      message: "Account unblocked successfully.",
+      data,
+    });
+  } catch (error) {
+    return sendError(res, error, "Failed to unblock account.");
   }
 };
 
