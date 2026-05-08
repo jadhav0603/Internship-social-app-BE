@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import env from "./config/env.js";
 import apiRouter from "./routes/index.js";
 import postRouter from "./routes/postRoutes.js";
 import uploadRouter from "./routes/uploadRoutes.js";
@@ -9,11 +10,26 @@ import reactionRouter from "./routes/reactionRoutes.js";
 
 const app = express();
 
+const corsOrigins = env.socketCorsOrigins
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+const allowAnyOrigin = corsOrigins.length === 0 || corsOrigins.includes("*");
+const corsOptions = {
+  origin(origin, callback) {
+    if (allowAnyOrigin || !origin || corsOrigins.includes(origin)) {
+      callback(null, true);
+      return;
+    }
+
+    callback(new Error("Origin not allowed by CORS."));
+  },
+  credentials: true,
+};
+
 app.use(
-  cors({
-    origin: true,
-    credentials: true,
-  }),
+  cors(corsOptions),
 );
 app.use(express.json({ limit: "15mb" }));
 

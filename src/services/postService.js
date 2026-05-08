@@ -135,6 +135,27 @@ const toPostResponse = (post, user) => {
   };
 };
 
+export const getPostsByFirebaseUid = async (firebaseUid) => {
+  const author = await User.findOne({ firebaseUid });
+  const mongoUserId = author?._id ? author._id.toString() : "";
+
+  const filters = [];
+
+  if (mongoUserId) {
+    filters.push({ userId: mongoUserId, isActive: true });
+  }
+
+  filters.push({ firebaseUid, isActive: true });
+
+  if (author?._id) {
+    filters.push({ author: author._id, isActive: true });
+  }
+
+  const posts = await Post.find({ $or: filters }).sort({ createdAt: -1 });
+
+  return posts.map((post) => toPostResponse(post, author));
+};
+
 export const createPost = async (firebaseUid, payload = {}) => {
   const author = await User.findOne({ firebaseUid });
 
@@ -168,7 +189,7 @@ export const createPost = async (firebaseUid, payload = {}) => {
 
   const postPayload = {
     firebaseUid,
-    userId: firebaseUid,
+    userId: author?._id ? author._id.toString() : firebaseUid,
     caption,
     location,
     mediaUrl: normalizedMediaUrl,
@@ -184,4 +205,38 @@ export const createPost = async (firebaseUid, payload = {}) => {
   const post = await Post.create(postPayload);
 
   return toPostResponse(post, author);
+};
+
+export const getFeed = async ({ cursor, limit = 10 }) => {
+  const query = { isActive: true, privacy: "public" };
+
+  if (cursor) {
+    const [cursorTime, cursorId] = cursor.split("_");
+    query.$or = [
+      { createdAt: { $lt: new Date(cursorTime) } },
+      {
+        createdAt: new Date(cursorTime),
+        _id: { $lt: cursorId },
+      },
+    ];
+  }
+
+  const posts = await Post.find(query)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limit + 1)
+    .populate("author");
+
+  const hasMore = posts.length > limit;
+  const results = hasMore ? posts.slice(0, limit) : posts;
+
+  let nextCursor = null;
+  if (hasMore) {
+    const lastPost = results[results.length - 1];
+    nextCursor = `${lastPost.createdAt.toISOString()}_${lastPost._id}`;
+  }
+
+  return {
+    posts: results.map((p) => toPostResponse(p, p.author)),
+    nextCursor,
+  };
 };
