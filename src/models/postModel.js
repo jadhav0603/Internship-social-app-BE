@@ -1,5 +1,22 @@
 import mongoose from "mongoose";
 
+const normalizeText = (value = "") => String(value ?? "").trim();
+
+const normalizeHashtag = (value = "") => {
+  const normalizedValue = normalizeText(value).replace(/^#+/, "").toLowerCase();
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  return `#${normalizedValue.replace(/[^a-z0-9_]+/g, "")}`;
+};
+
+const normalizeHashtags = (values = []) =>
+  Array.from(
+    new Set((Array.isArray(values) ? values : []).map(normalizeHashtag).filter(Boolean)),
+  );
+
 const mediaSchema = new mongoose.Schema(
   {
     resourceType: {
@@ -53,6 +70,25 @@ const mediaSchema = new mongoose.Schema(
   },
 );
 
+const POST_TYPES = ["text", "image", "video"];
+const textPostStyleSchema = new mongoose.Schema(
+  {
+    backgroundColor: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    textColor: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
 const postSchema = new mongoose.Schema(
   {
     author: {
@@ -84,6 +120,19 @@ const postSchema = new mongoose.Schema(
       default: "",
       maxlength: 120,
     },
+    postType: {
+      type: String,
+      enum: POST_TYPES,
+      required: true,
+      index: true,
+      default: "text",
+    },
+    hashtags: {
+      type: [String],
+      default: [],
+      index: true,
+      set: normalizeHashtags,
+    },
     mediaUrl: {
       type: String,
       trim: true,
@@ -91,7 +140,9 @@ const postSchema = new mongoose.Schema(
     },
     mediaType: {
       type: String,
-      enum: ["image", "video"],
+      enum: POST_TYPES,
+      required: true,
+      index: true,
     },
     privacy: {
       type: String,
@@ -100,13 +151,29 @@ const postSchema = new mongoose.Schema(
     },
     media: {
       type: mediaSchema,
+      default: null,
+    },
+    textStyle: {
+      type: textPostStyleSchema,
+      default: null,
     },
     likesCount: {
       type: Number,
       default: 0,
       min: 0,
     },
+    likedUsers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
     commentsCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    savesCount: {
       type: Number,
       default: 0,
       min: 0,
@@ -126,7 +193,52 @@ const postSchema = new mongoose.Schema(
   },
 );
 
+postSchema.pre("validate", function validatePostContent() {
+  const caption = typeof this.caption === "string" ? this.caption.trim() : "";
+  const hasMedia = Boolean(this.media?.resourceType && this.media?.secureUrl);
+
+  if (!caption && !hasMedia) {
+    throw new Error("Post cannot be empty.");
+  }
+
+  if (this.postType === "text") {
+    if (hasMedia) {
+      throw new Error("Text posts cannot include media.");
+    }
+
+    return;
+  }
+
+  if (this.textStyle) {
+    throw new Error("Only text posts can include text styling.");
+  }
+
+  if (!hasMedia) {
+    throw new Error(`${this.postType} posts must include media.`);
+  }
+
+  if (this.media.resourceType !== this.postType) {
+    throw new Error("postType must match media.resourceType.");
+  }
+});
+
 postSchema.index({ createdAt: -1 });
+postSchema.index({ caption: 1 }, { name: "post_caption_idx" });
+postSchema.index({ location: 1 }, { name: "post_location_idx" });
+postSchema.index(
+  { caption: "text", location: "text", hashtags: "text" },
+  {
+    name: "post_text_search_idx",
+    weights: {
+      caption: 5,
+      location: 2,
+      hashtags: 4,
+    },
+    partialFilterExpression: {
+      isActive: true,
+    },
+  },
+);
 
 const Post = mongoose.models.Post || mongoose.model("Post", postSchema);
 

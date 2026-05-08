@@ -5,9 +5,36 @@ import env from "../config/env.js";
 const MAX_CAPTION_LENGTH = 500;
 const MAX_LOCATION_LENGTH = 120;
 const SUPPORTED_RESOURCE_TYPES = new Set(["image", "video"]);
+const SUPPORTED_POST_TYPES = new Set(["text", "image", "video"]);
 const SUPPORTED_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
+const DEFAULT_TEXT_POST_STYLE = {
+  backgroundColor: "#2F3642",
+  textColor: "#F8FAFC",
+};
+const HEX_COLOR_PATTERN = /^#([0-9a-f]{6})$/i;
 
 const normalizeText = (value = "") => String(value).trim();
+const normalizeHashtag = (value = "") => {
+  const normalizedValue = normalizeText(value).replace(/^#+/, "").toLowerCase();
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  return `#${normalizedValue.replace(/[^a-z0-9_]+/g, "")}`;
+};
+
+const extractHashtagsFromCaption = (caption = "") =>
+  Array.from(new Set((caption.match(/#[a-z0-9_]+/gi) || []).map(normalizeHashtag).filter(Boolean)));
+
+const normalizeHashtags = (hashtags = [], caption = "") => {
+  const sourceHashtags = Array.isArray(hashtags) ? hashtags : [];
+  const normalizedHashtags = sourceHashtags
+    .map(normalizeHashtag)
+    .filter(Boolean);
+
+  return Array.from(new Set([...normalizedHashtags, ...extractHashtagsFromCaption(caption)]));
+};
 
 const buildUsername = (user) => {
   const source =
@@ -60,6 +87,45 @@ const normalizePrivacy = (value = "public") => {
   return privacy;
 };
 
+const normalizeHexColor = (value = "", fallback = "") => {
+  const color = normalizeText(value);
+
+  if (!color) {
+    return fallback;
+  }
+
+  if (!HEX_COLOR_PATTERN.test(color)) {
+    throw new Error("Text post colors must use 6-digit hex values.");
+  }
+
+  return color.toUpperCase();
+};
+
+const coerceHexColor = (value = "", fallback = "") => {
+  const color = normalizeText(value).toUpperCase();
+  return HEX_COLOR_PATTERN.test(color) ? color : fallback;
+};
+
+const normalizeTextPostStyle = (textStyle = null) => {
+  if (!textStyle || typeof textStyle !== "object") {
+    return DEFAULT_TEXT_POST_STYLE;
+  }
+
+  return {
+    backgroundColor: normalizeHexColor(
+      textStyle.backgroundColor,
+      DEFAULT_TEXT_POST_STYLE.backgroundColor,
+    ),
+    textColor: normalizeHexColor(
+      textStyle.textColor,
+      DEFAULT_TEXT_POST_STYLE.textColor,
+    ),
+  };
+};
+
+const getPostTypeLabel = (postType = "") =>
+  postType ? `${postType.charAt(0).toUpperCase()}${postType.slice(1)}` : "Post";
+
 const normalizeMedia = (media = {}, fallbackMediaUrl = "", fallbackMediaType = "") => {
   const secureUrl = normalizeText(media.secureUrl) || normalizeText(fallbackMediaUrl);
   const resourceType = normalizeText(media.resourceType) || normalizeText(fallbackMediaType);
@@ -93,10 +159,58 @@ const normalizeMedia = (media = {}, fallbackMediaUrl = "", fallbackMediaType = "
   };
 };
 
+const inferStoredPostType = (post = {}) => {
+  const explicitPostType = normalizeText(post.postType);
+
+  if (SUPPORTED_POST_TYPES.has(explicitPostType)) {
+    return explicitPostType;
+  }
+
+  if (post.media?.resourceType && SUPPORTED_RESOURCE_TYPES.has(post.media.resourceType)) {
+    return post.media.resourceType;
+  }
+
+  const fallbackMediaType = normalizeText(post.mediaType);
+
+  if (SUPPORTED_RESOURCE_TYPES.has(fallbackMediaType)) {
+    return fallbackMediaType;
+  }
+
+  return "text";
+};
+
+const normalizePostType = (value = "", media = null) => {
+  const postType = normalizeText(value);
+
+  if (!postType) {
+    return media?.resourceType || "text";
+  }
+
+  if (!SUPPORTED_POST_TYPES.has(postType)) {
+    throw new Error("postType must be text, image, or video.");
+  }
+
+  if (postType !== "text" && media?.resourceType && media.resourceType !== postType) {
+    throw new Error("postType must match media.resourceType.");
+  }
+
+  if (postType === "text" && media) {
+    throw new Error("Text posts cannot include media.");
+  }
+
+  return postType;
+};
+
 const toPostResponse = (post, user) => {
   const hasMediaObject = Boolean(post.media?.resourceType && post.media?.secureUrl);
+  const postType = inferStoredPostType(post);
   const fallbackMediaType = normalizeText(post.mediaType);
   const fallbackMediaUrl = normalizeText(post.mediaUrl);
+  const resolvedMediaType = hasMediaObject ? post.media.resourceType : fallbackMediaType;
+  const resolvedMediaUrl = hasMediaObject ? post.media.secureUrl : fallbackMediaUrl;
+  const resolvedPublicId = hasMediaObject
+    ? post.media.publicId
+    : extractCloudinaryPublicId(fallbackMediaUrl);
   const mediaPreviewUrl = hasMediaObject
     ? post.media.resourceType === "video"
       ? post.media.thumbnailUrl || getVideoThumbnailUrl(post.media.publicId)
@@ -118,14 +232,48 @@ const toPostResponse = (post, user) => {
       avatarUrl: user?.photoURL || `https://i.pravatar.cc/150?u=${post.userId || post.firebaseUid}`,
       isVerified: Boolean(user?.emailVerified),
     },
+    postType,
     location: post.location,
+    hashtags: Array.isArray(post.hashtags) ? post.hashtags : [],
     imageUrl: mediaPreviewUrl,
-    mediaUrl: hasMediaObject ? post.media.secureUrl : fallbackMediaUrl,
-    mediaType: hasMediaObject ? post.media.resourceType : fallbackMediaType || undefined,
+    mediaUrl: resolvedMediaUrl || undefined,
+    mediaType: resolvedMediaType || undefined,
     thumbnailUrl: mediaPreviewUrl,
     caption: post.caption,
+    textStyle:
+      postType === "text"
+        ? {
+            backgroundColor: coerceHexColor(
+              post.textStyle?.backgroundColor,
+              DEFAULT_TEXT_POST_STYLE.backgroundColor,
+            ),
+            textColor: coerceHexColor(
+              post.textStyle?.textColor,
+              DEFAULT_TEXT_POST_STYLE.textColor,
+            ),
+          }
+        : undefined,
+    media:
+      resolvedMediaType && resolvedMediaUrl
+        ? {
+            resourceType: resolvedMediaType,
+            secureUrl: resolvedMediaUrl,
+            publicId: resolvedPublicId,
+            thumbnailUrl: hasMediaObject
+              ? post.media.thumbnailUrl
+              : resolvedMediaType === "video"
+                ? getVideoThumbnailUrl(resolvedPublicId)
+                : resolvedMediaUrl,
+            format: hasMediaObject ? post.media.format : "",
+            width: hasMediaObject ? post.media.width : 0,
+            height: hasMediaObject ? post.media.height : 0,
+            duration: hasMediaObject ? post.media.duration : 0,
+            bytes: hasMediaObject ? post.media.bytes : 0,
+          }
+        : undefined,
     likesCount: post.likesCount,
     commentsCount: post.commentsCount,
+    savesCount: post.savesCount ?? 0,
     sharesCount: post.sharesCount,
     isLiked: false,
     isBookmarked: false,
@@ -133,6 +281,27 @@ const toPostResponse = (post, user) => {
     aspectRatio: hasMediaObject ? post.media.aspectRatio || 1 : 1,
     privacy: post.privacy,
   };
+};
+
+export const getPostsByFirebaseUid = async (firebaseUid) => {
+  const author = await User.findOne({ firebaseUid });
+  const mongoUserId = author?._id ? author._id.toString() : "";
+
+  const filters = [];
+
+  if (mongoUserId) {
+    filters.push({ userId: mongoUserId, isActive: true });
+  }
+
+  filters.push({ firebaseUid, isActive: true });
+
+  if (author?._id) {
+    filters.push({ author: author._id, isActive: true });
+  }
+
+  const posts = await Post.find({ $or: filters }).sort({ createdAt: -1 });
+
+  return posts.map((post) => toPostResponse(post, author));
 };
 
 export const createPost = async (firebaseUid, payload = {}) => {
@@ -143,19 +312,25 @@ export const createPost = async (firebaseUid, payload = {}) => {
   const privacy = normalizePrivacy(payload.privacy);
   const mediaUrl = normalizeText(payload.mediaUrl);
   const mediaType = normalizeText(payload.mediaType);
+  const hashtags = normalizeHashtags(payload.hashtags, caption);
   const media =
     payload.media || mediaUrl
       ? normalizeMedia(payload.media, mediaUrl, mediaType)
       : null;
+  const postType = normalizePostType(payload.postType, media);
+  const textStyle =
+    postType === "text"
+      ? normalizeTextPostStyle(payload.textStyle)
+      : null;
   const normalizedMediaUrl = media?.secureUrl || mediaUrl;
   const normalizedMediaType = media?.resourceType || mediaType;
 
-  if (!caption && !normalizedMediaUrl) {
-    throw new Error("Caption or mediaUrl is required.");
+  if (!caption && !media) {
+    throw new Error("Caption or media is required.");
   }
 
-  if (normalizedMediaUrl && !normalizedMediaType) {
-    throw new Error("mediaType is required when mediaUrl is provided.");
+  if (postType !== "text" && !media) {
+    throw new Error(`${getPostTypeLabel(postType)} posts must include media.`);
   }
 
   if (caption.length > MAX_CAPTION_LENGTH) {
@@ -168,13 +343,16 @@ export const createPost = async (firebaseUid, payload = {}) => {
 
   const postPayload = {
     firebaseUid,
-    userId: firebaseUid,
+    userId: author?._id ? author._id.toString() : firebaseUid,
     caption,
     location,
+    postType,
+    hashtags,
     mediaUrl: normalizedMediaUrl,
     mediaType: normalizedMediaType || undefined,
     privacy,
     media: media || undefined,
+    textStyle: textStyle || undefined,
   };
 
   if (author?._id) {
@@ -184,4 +362,38 @@ export const createPost = async (firebaseUid, payload = {}) => {
   const post = await Post.create(postPayload);
 
   return toPostResponse(post, author);
+};
+
+export const getFeed = async ({ cursor, limit = 10 }) => {
+  const query = { isActive: true, privacy: "public" };
+
+  if (cursor) {
+    const [cursorTime, cursorId] = cursor.split("_");
+    query.$or = [
+      { createdAt: { $lt: new Date(cursorTime) } },
+      {
+        createdAt: new Date(cursorTime),
+        _id: { $lt: cursorId },
+      },
+    ];
+  }
+
+  const posts = await Post.find(query)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limit + 1)
+    .populate("author");
+
+  const hasMore = posts.length > limit;
+  const results = hasMore ? posts.slice(0, limit) : posts;
+
+  let nextCursor = null;
+  if (hasMore) {
+    const lastPost = results[results.length - 1];
+    nextCursor = `${lastPost.createdAt.toISOString()}_${lastPost._id}`;
+  }
+
+  return {
+    posts: results.map((p) => toPostResponse(p, p.author)),
+    nextCursor,
+  };
 };

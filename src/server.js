@@ -4,10 +4,13 @@ import { connectDatabase } from "./config/database.js";
 import env from "./config/env.js";
 import { initializeFirebaseAdmin, isFirebaseAdminConfigured } from "./config/firebaseAdmin.js";
 import { initializeChatSocket } from "./socket/chatmessaging/chatSocket.js";
+import { initializeCommentSocket } from "./socket/commentSocket.js";
+import { ensureLikeIndexes } from "./models/reactionModel.js";
 
 const startServer = async () => {
   try {
     await connectDatabase();
+    await ensureLikeIndexes();
   } catch (error) {
     console.error("MongoDB connection failed:", error.message);
     process.exit(1);
@@ -22,9 +25,10 @@ const startServer = async () => {
 
   const httpServer = createServer(app);
   initializeChatSocket(httpServer);
+  initializeCommentSocket();
 
-  httpServer.listen(env.port, "0.0.0.0", () => {
-    console.log(`Server running on port ${env.port}`);
+  httpServer.listen(env.port, env.socketHost, () => {
+    console.log(`Server running on ${env.socketHost}:${env.port}`);
   });
 };
 
