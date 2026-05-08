@@ -1,4 +1,4 @@
-import { createPost } from "../services/postService.js";
+import { createPost, getFeed } from "../services/postService.js";
 
 const getAuthenticatedUid = (req) => req.user?.uid || req.authUser?.uid || "";
 
@@ -14,6 +14,25 @@ export const createAuthenticatedPost = async (req, res) => {
     return res.status(400).json({
       success: false,
       message: error.message || "Unable to create post.",
+    });
+  }
+};
+
+export const getFeedPosts = async (req, res) => {
+  try {
+    const cursor = req.query.cursor || null;
+    const limit = parseInt(req.query.limit, 10) || 10;
+
+    const data = await getFeed({ cursor, limit });
+
+    return res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Unable to fetch feed.",
     });
   }
 };
