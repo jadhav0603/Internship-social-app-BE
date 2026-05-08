@@ -8,6 +8,7 @@ import {
   findLike,
   getLikeSummaryForTarget,
   listLikeNamesForTarget,
+  listLikedUserIdsForTarget,
   listLikedUsersForTarget,
   listLikesForTarget,
 } from "../repositories/reactionRepository.js";
@@ -83,22 +84,37 @@ const getPostOwnerId = (post) =>
   post?.author?.toString?.() || "";
 
 const syncTargetLikesCount = async ({ targetType, targetId }) => {
-  const totalLikes = await countLikesForTarget({
-    targetType,
-    targetId,
-  });
+  const [totalLikes, likedUserIds] = await Promise.all([
+    countLikesForTarget({
+      targetType,
+      targetId,
+    }),
+    listLikedUserIdsForTarget({
+      targetType,
+      targetId,
+    }),
+  ]);
 
   if (targetType === "post") {
     await Post.findByIdAndUpdate(targetId, {
-      $set: { likesCount: totalLikes },
+      $set: {
+        likesCount: totalLikes,
+        likedUsers: likedUserIds,
+      },
     });
   } else {
     await Comment.findByIdAndUpdate(targetId, {
-      $set: { likesCount: totalLikes },
+      $set: {
+        likesCount: totalLikes,
+        likedUsers: likedUserIds,
+      },
     });
   }
 
-  return totalLikes;
+  return {
+    totalLikes,
+    likedUserIds,
+  };
 };
 
 const loadReactionTarget = async ({ targetType, targetId }) => {

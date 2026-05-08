@@ -55,6 +55,15 @@ export const listLikedUsersForTarget = async ({ targetType, targetId, skip = 0, 
     .filter(Boolean);
 };
 
+export const listLikedUserIdsForTarget = async ({ targetType, targetId }) => {
+  const likedUserIds = await Like.distinct("userId", {
+    targetType,
+    targetId,
+  });
+
+  return likedUserIds.map((userId) => toObjectId(userId, "userId"));
+};
+
 export const countLikesForTarget = ({ targetType, targetId }) =>
   Like.countDocuments({ targetType, targetId });
 

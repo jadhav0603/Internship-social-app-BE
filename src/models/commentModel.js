@@ -60,6 +60,12 @@ const commentSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    likedUsers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
     repliesCount: {
       type: Number,
       default: 0,
