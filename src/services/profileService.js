@@ -1,4 +1,7 @@
 import User from "../models/userModel.js";
+import UserSettings from "../models/userSettingsModel.js";
+
+const ABOUT_MAX_LENGTH = 160;
 
 const normalizeDisplayName = (displayName) =>
   typeof displayName === "string" ? displayName.trim() : "";
@@ -24,6 +27,7 @@ const toProfileResponse = (user) => ({
   profileImage: getResolvedProfileImage(user),
   googlePhotoURL: getResolvedGooglePhotoUrl(user),
   bio: user.bio || "",
+  about: user.bio || "",
   fcmToken: user.fcmToken,
   provider: user.provider,
   emailVerified: user.emailVerified,
@@ -55,11 +59,19 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
     nextUpdates.displayName = normalizeDisplayName(updates.displayName);
   }
 
-  if (Object.prototype.hasOwnProperty.call(updates, "bio")) {
-    const nextBio = normalizeBio(updates.bio);
+  const hasAboutUpdate =
+    Object.prototype.hasOwnProperty.call(updates, "about") ||
+    Object.prototype.hasOwnProperty.call(updates, "bio");
 
-    if (nextBio.length > 150) {
-      throw new Error("Bio must be 150 characters or fewer.");
+  if (hasAboutUpdate) {
+    const nextBio = normalizeBio(
+      Object.prototype.hasOwnProperty.call(updates, "about")
+        ? updates.about
+        : updates.bio,
+    );
+
+    if (nextBio.length > ABOUT_MAX_LENGTH) {
+      throw new Error(`Bio must be ${ABOUT_MAX_LENGTH} characters or fewer.`);
     }
 
     nextUpdates.bio = nextBio;
@@ -88,6 +100,21 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
 
   if (!user) {
     return null;
+  }
+
+  if (hasAboutUpdate) {
+    await UserSettings.findOneAndUpdate(
+      { userId: user._id },
+      {
+        $setOnInsert: { userId: user._id },
+        $set: { "profile.bio": nextUpdates.bio },
+      },
+      {
+        upsert: true,
+        setDefaultsOnInsert: true,
+        runValidators: true,
+      },
+    );
   }
 
   return toProfileResponse(user);

@@ -32,6 +32,7 @@ const toUserResponse = (user) => ({
   profileImage: getResolvedProfileImage(user),
   googlePhotoURL: getResolvedGooglePhotoUrl(user),
   bio: user.bio || "",
+  about: user.bio || "",
   fcmToken: user.fcmToken,
   provider: user.provider,
   emailVerified: user.emailVerified,

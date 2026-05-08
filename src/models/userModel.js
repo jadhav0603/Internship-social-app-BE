@@ -38,7 +38,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: "",
-      maxlength: 150,
+      maxlength: 160,
     },
     fcmToken: {
       type: String,
