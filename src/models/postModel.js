@@ -54,6 +54,23 @@ const mediaSchema = new mongoose.Schema(
 );
 
 const POST_TYPES = ["text", "image", "video"];
+const textPostStyleSchema = new mongoose.Schema(
+  {
+    backgroundColor: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    textColor: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+  },
+  {
+    _id: false,
+  },
+);
 
 const postSchema = new mongoose.Schema(
   {
@@ -101,6 +118,10 @@ const postSchema = new mongoose.Schema(
       type: mediaSchema,
       default: null,
     },
+    textStyle: {
+      type: textPostStyleSchema,
+      default: null,
+    },
     likesCount: {
       type: Number,
       default: 0,
@@ -145,6 +166,10 @@ postSchema.pre("validate", function validatePostContent() {
     }
 
     return;
+  }
+
+  if (this.textStyle) {
+    throw new Error("Only text posts can include text styling.");
   }
 
   if (!hasMedia) {

@@ -7,6 +7,11 @@ const MAX_LOCATION_LENGTH = 120;
 const SUPPORTED_RESOURCE_TYPES = new Set(["image", "video"]);
 const SUPPORTED_POST_TYPES = new Set(["text", "image", "video"]);
 const SUPPORTED_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
+const DEFAULT_TEXT_POST_STYLE = {
+  backgroundColor: "#2F3642",
+  textColor: "#F8FAFC",
+};
+const HEX_COLOR_PATTERN = /^#([0-9a-f]{6})$/i;
 
 const normalizeText = (value = "") => String(value).trim();
 
@@ -59,6 +64,42 @@ const normalizePrivacy = (value = "public") => {
   }
 
   return privacy;
+};
+
+const normalizeHexColor = (value = "", fallback = "") => {
+  const color = normalizeText(value);
+
+  if (!color) {
+    return fallback;
+  }
+
+  if (!HEX_COLOR_PATTERN.test(color)) {
+    throw new Error("Text post colors must use 6-digit hex values.");
+  }
+
+  return color.toUpperCase();
+};
+
+const coerceHexColor = (value = "", fallback = "") => {
+  const color = normalizeText(value).toUpperCase();
+  return HEX_COLOR_PATTERN.test(color) ? color : fallback;
+};
+
+const normalizeTextPostStyle = (textStyle = null) => {
+  if (!textStyle || typeof textStyle !== "object") {
+    return DEFAULT_TEXT_POST_STYLE;
+  }
+
+  return {
+    backgroundColor: normalizeHexColor(
+      textStyle.backgroundColor,
+      DEFAULT_TEXT_POST_STYLE.backgroundColor,
+    ),
+    textColor: normalizeHexColor(
+      textStyle.textColor,
+      DEFAULT_TEXT_POST_STYLE.textColor,
+    ),
+  };
 };
 
 const getPostTypeLabel = (postType = "") =>
@@ -177,6 +218,19 @@ const toPostResponse = (post, user) => {
     mediaType: resolvedMediaType || undefined,
     thumbnailUrl: mediaPreviewUrl,
     caption: post.caption,
+    textStyle:
+      postType === "text"
+        ? {
+            backgroundColor: coerceHexColor(
+              post.textStyle?.backgroundColor,
+              DEFAULT_TEXT_POST_STYLE.backgroundColor,
+            ),
+            textColor: coerceHexColor(
+              post.textStyle?.textColor,
+              DEFAULT_TEXT_POST_STYLE.textColor,
+            ),
+          }
+        : undefined,
     media:
       resolvedMediaType && resolvedMediaUrl
         ? {
@@ -241,6 +295,10 @@ export const createPost = async (firebaseUid, payload = {}) => {
       ? normalizeMedia(payload.media, mediaUrl, mediaType)
       : null;
   const postType = normalizePostType(payload.postType, media);
+  const textStyle =
+    postType === "text"
+      ? normalizeTextPostStyle(payload.textStyle)
+      : null;
 
   if (!caption && !media) {
     throw new Error("Caption or media is required.");
@@ -266,6 +324,7 @@ export const createPost = async (firebaseUid, payload = {}) => {
     postType,
     privacy,
     media: media || undefined,
+    textStyle: textStyle || undefined,
   };
 
   if (author?._id) {
