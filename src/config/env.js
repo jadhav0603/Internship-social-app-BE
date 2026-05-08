@@ -9,6 +9,11 @@ const parseNumber = (value, fallback) => {
 const env = {
   nodeEnv: process.env.NODE_ENV || "development",
   port: parseNumber(process.env.PORT, 5000),
+  socketHost: process.env.SOCKET_HOST || "0.0.0.0",
+  socketPingTimeout: parseNumber(process.env.SOCKET_PING_TIMEOUT, 20000),
+  socketPingInterval: parseNumber(process.env.SOCKET_PING_INTERVAL, 25000),
+  socketConnectTimeout: parseNumber(process.env.SOCKET_CONNECT_TIMEOUT, 20000),
+  socketCorsOrigins: process.env.SOCKET_CORS_ORIGINS || "*",
   mongoUri: process.env.MONGO_URI || "",
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || "",
   firebaseClientEmail: process.env.FIREBASE_CLIENT_EMAIL || "",
