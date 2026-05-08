@@ -322,6 +322,8 @@ export const createPost = async (firebaseUid, payload = {}) => {
     postType === "text"
       ? normalizeTextPostStyle(payload.textStyle)
       : null;
+  const normalizedMediaUrl = media?.secureUrl || mediaUrl;
+  const normalizedMediaType = media?.resourceType || mediaType;
 
   if (!caption && !media) {
     throw new Error("Caption or media is required.");

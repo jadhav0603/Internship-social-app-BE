@@ -1,5 +1,6 @@
 import { ensureDatabaseConnection, isDatabaseReady } from "../config/database.js";
 import User from "../models/userModel.js";
+import UserSettings from "../models/userSettingsModel.js";
 
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
 
@@ -31,6 +32,7 @@ const toUserResponse = (user) => ({
   profileImage: getResolvedProfileImage(user),
   googlePhotoURL: getResolvedGooglePhotoUrl(user),
   bio: user.bio || "",
+  about: user.bio || "",
   fcmToken: user.fcmToken,
   provider: user.provider,
   emailVerified: user.emailVerified,
@@ -88,6 +90,17 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
     { $set: update },
     {
       returnDocument: "after",
+      upsert: true,
+      setDefaultsOnInsert: true,
+    },
+  );
+
+  // Ensure settings document always exists for authenticated users.
+  await UserSettings.findOneAndUpdate(
+    { userId: user._id },
+    { $setOnInsert: { userId: user._id } },
+    {
+      new: true,
       upsert: true,
       setDefaultsOnInsert: true,
     },
