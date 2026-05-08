@@ -20,7 +20,7 @@
   },
   "homepage": "https://github.com/NDSoftTechSolutionsTraining/socialApp-BE#readme",
   "dependencies": {
-    "cloudinary": "^1.37.2",
+    "cloudinary": "^1.41.3",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",

@@ -35,3 +35,21 @@ export const requireFirebaseAuth = async (req, res, next) => {
     });
   }
 };
+
+export const optionalFirebaseAuth = async (req, res, next) => {
+  try {
+    const token = getBearerToken(req.headers.authorization);
+
+    if (!token) {
+      return next();
+    }
+
+    const decodedToken = await verifyFirebaseToken(token);
+    req.authUser = decodedToken;
+    return next();
+  } catch (error) {
+    console.warn("Optional Firebase auth skipped for request:", error.message);
+    req.authUser = undefined;
+    return next();
+  }
+};

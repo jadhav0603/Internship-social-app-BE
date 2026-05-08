@@ -1,5 +1,9 @@
 import mongoose from "mongoose";
 import env from "./env.js";
+import Post from "../models/postModel.js";
+import RecentSearch from "../models/recentSearchModel.js";
+import TrendingSearch from "../models/trendingSearchModel.js";
+import User from "../models/userModel.js";
 
 let isDatabaseConnected = false;
 let connectionPromise = null;
@@ -31,7 +35,13 @@ export const connectDatabase = async () => {
     .connect(env.mongoUri, {
       serverSelectionTimeoutMS: 10000,
     })
-    .then(() => {
+    .then(async() => {
+  await Promise.all([
+    User.createIndexes(),
+    Post.createIndexes(),
+    RecentSearch.createIndexes(),
+    TrendingSearch.createIndexes(),
+  ]);
       isDatabaseConnected = true;
       connectionPromise = null;
     })
