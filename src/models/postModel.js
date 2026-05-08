@@ -1,5 +1,22 @@
 import mongoose from "mongoose";
 
+const normalizeText = (value = "") => String(value ?? "").trim();
+
+const normalizeHashtag = (value = "") => {
+  const normalizedValue = normalizeText(value).replace(/^#+/, "").toLowerCase();
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  return `#${normalizedValue.replace(/[^a-z0-9_]+/g, "")}`;
+};
+
+const normalizeHashtags = (values = []) =>
+  Array.from(
+    new Set((Array.isArray(values) ? values : []).map(normalizeHashtag).filter(Boolean)),
+  );
+
 const mediaSchema = new mongoose.Schema(
   {
     resourceType: {
@@ -88,6 +105,7 @@ const postSchema = new mongoose.Schema(
       type: [String],
       default: [],
       index: true,
+      set: normalizeHashtags,
     },
     mediaUrl: {
       type: String,
@@ -132,6 +150,8 @@ const postSchema = new mongoose.Schema(
 );
 
 postSchema.index({ createdAt: -1 });
+postSchema.index({ caption: 1 }, { name: "post_caption_idx" });
+postSchema.index({ location: 1 }, { name: "post_location_idx" });
 postSchema.index(
   { caption: "text", location: "text", hashtags: "text" },
   {

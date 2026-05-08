@@ -1,8 +1,7 @@
+import { ensureDatabaseConnection } from "../config/database.js";
 import Post from "../models/postModel.js";
-import RecentSearch from "../models/recentSearchModel.js";
 import TrendingSearch from "../models/trendingSearchModel.js";
 import User from "../models/userModel.js";
-import mongoose from "mongoose";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
@@ -11,7 +10,6 @@ const DEFAULT_TRENDING_LIMIT = 10;
 const MAX_TRENDING_LIMIT = 20;
 const MIN_QUERY_LENGTH = 2;
 const MAX_KEYWORD_LENGTH = 100;
-const RECENT_SEARCH_LIMIT = 10;
 
 class SearchServiceError extends Error {
   constructor(message, statusCode = 400) {
@@ -71,15 +69,6 @@ const validateKeyword = (keyword) => {
   }
 };
 
-const ensureDatabaseReady = () => {
-  if (mongoose.connection.readyState !== 1) {
-    throw new SearchServiceError(
-      "Database is unavailable right now. Please verify MongoDB connectivity and try again.",
-      503,
-    );
-  }
-};
-
 const resolveSearchOptions = (params = {}) => {
   const page = parsePositiveInteger(params.page, DEFAULT_PAGE);
   const limit = Math.min(parsePositiveInteger(params.limit, DEFAULT_LIMIT), MAX_LIMIT);
@@ -117,26 +106,6 @@ const buildTokenPatterns = (keyword) => {
   };
 };
 
-const buildSearchableTextExpression = (fields) => ({
-  $trim: {
-    input: {
-      $reduce: {
-        input: fields,
-        initialValue: "",
-        in: {
-          $concat: [
-            "$$value",
-            {
-              $cond: [{ $eq: ["$$value", ""] }, "", " "],
-            },
-            "$$this",
-          ],
-        },
-      },
-    },
-  },
-});
-
 const createRegexMatchExpression = (fieldName, regex) => ({
   $regexMatch: {
     input: `$${fieldName}`,
@@ -147,6 +116,20 @@ const createRegexMatchExpression = (fieldName, regex) => ({
 const createRegexScoreExpression = (fieldName, regex, weight) => ({
   $cond: [createRegexMatchExpression(fieldName, regex), weight, 0],
 });
+
+const buildFieldTokenMatch = (fields, tokenRegexes) => {
+  if (!tokenRegexes.length) {
+    return {};
+  }
+
+  return {
+    $and: tokenRegexes.map((regex) => ({
+      $or: fields.map((field) => ({
+        [field]: regex,
+      })),
+    })),
+  };
+};
 
 const buildUserSearchPipeline = ({ keyword, page, limit }) => {
   const skip = (page - 1) * limit;
@@ -161,24 +144,12 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
       },
     },
     {
-      $addFields: {
-        _searchableText: buildSearchableTextExpression([
-          "$_displayNameValue",
-          "$_bioValue",
-          "$_emailValue",
-        ]),
-      },
-    },
-    {
       $match: {
         firebaseUid: { $exists: true, $ne: "" },
-        ...(patterns.tokenRegexes.length
-          ? {
-              $and: patterns.tokenRegexes.map((regex) => ({
-                _searchableText: regex,
-              })),
-            }
-          : {}),
+        ...buildFieldTokenMatch(
+          ["displayName", "bio", "email"],
+          patterns.tokenRegexes,
+        ),
       },
     },
     {
@@ -236,24 +207,12 @@ const buildPostSearchPipeline = ({ keyword, page, limit }) => {
       },
     },
     {
-      $addFields: {
-        _searchableText: buildSearchableTextExpression([
-          "$_captionValue",
-          "$_locationValue",
-          "$_hashtagsValue",
-        ]),
-      },
-    },
-    {
       $match: {
         isActive: true,
-        ...(patterns.tokenRegexes.length
-          ? {
-              $and: patterns.tokenRegexes.map((regex) => ({
-                _searchableText: regex,
-              })),
-            }
-          : {}),
+        ...buildFieldTokenMatch(
+          ["caption", "location", "hashtags"],
+          patterns.tokenRegexes,
+        ),
       },
     },
     {
@@ -296,6 +255,92 @@ const buildPostSearchPipeline = ({ keyword, page, limit }) => {
   ];
 };
 
+const buildTagSearchPipeline = ({ keyword, limit }) => {
+  const patterns = buildTokenPatterns(keyword);
+
+  return [
+    {
+      $match: {
+        isActive: true,
+        hashtags: { $exists: true, $ne: [] },
+        ...buildFieldTokenMatch(["hashtags"], patterns.tokenRegexes),
+      },
+    },
+    { $unwind: "$hashtags" },
+    {
+      $match: {
+        hashtags: patterns.combinedContainsRegex,
+      },
+    },
+    {
+      $group: {
+        _id: { $toLower: "$hashtags" },
+        postsCount: { $sum: 1 },
+        tag: { $first: "$hashtags" },
+      },
+    },
+    {
+      $addFields: {
+        searchScore: {
+          $add: [
+            {
+              $cond: [
+                {
+                  $regexMatch: {
+                    input: "$tag",
+                    regex: patterns.combinedExactRegex,
+                  },
+                },
+                120,
+                0,
+              ],
+            },
+            {
+              $cond: [
+                {
+                  $regexMatch: {
+                    input: "$tag",
+                    regex: patterns.combinedPrefixRegex,
+                  },
+                },
+                90,
+                0,
+              ],
+            },
+            {
+              $cond: [
+                {
+                  $regexMatch: {
+                    input: "$tag",
+                    regex: patterns.combinedContainsRegex,
+                  },
+                },
+                70,
+                0,
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      $sort: {
+        searchScore: -1,
+        postsCount: -1,
+        tag: 1,
+      },
+    },
+    { $limit: Math.min(limit, 10) },
+    {
+      $project: {
+        _id: 0,
+        tag: 1,
+        postsCount: 1,
+      },
+    },
+  ];
+};
+
 const mapUserSearchResult = (user) => ({
   _id: user._id.toString(),
   displayName: user.displayName || "",
@@ -315,39 +360,58 @@ const mapPostSearchResult = (post) => ({
   createdAt: post.createdAt,
 });
 
-const buildTagResults = (keyword, posts) => {
-  const keywordRegex = new RegExp(escapeRegex(keyword), "i");
-  const tagsMap = new Map();
+const mapTagSearchResult = (tag) => ({
+  _id: String(tag.tag || "").trim().toLowerCase(),
+  tag: String(tag.tag || "").trim().startsWith("#")
+    ? String(tag.tag || "").trim().toLowerCase()
+    : `#${String(tag.tag || "").trim().toLowerCase()}`,
+  postsCount: Number(tag.postsCount) || 0,
+});
 
-  posts.forEach((post) => {
-    const postHashtags = Array.isArray(post.hashtags) && post.hashtags.length
-      ? post.hashtags
-      : extractHashtagsFromCaption(post.caption);
+const buildPlaceResults = (posts) => {
+  const placesMap = new Map();
 
-    postHashtags.forEach((hashtag) => {
-      const normalizedHashtag = String(hashtag).trim().toLowerCase();
+  posts.forEach((post, index) => {
+    const locationName = String(post.location || "").trim();
 
-      if (!normalizedHashtag || !keywordRegex.test(normalizedHashtag)) {
-        return;
+    if (!locationName) {
+      return;
+    }
+
+    const locationKey = locationName.toLowerCase();
+    const existingPlace = placesMap.get(locationKey);
+
+    if (existingPlace) {
+      existingPlace.postsCount += 1;
+      existingPlace.meta = `${existingPlace.postsCount} posts`;
+
+      if (!existingPlace.thumbnailUrl && post.mediaUrl) {
+        existingPlace.thumbnailUrl = post.mediaUrl;
       }
 
-      const currentTag = tagsMap.get(normalizedHashtag) || {
-        _id: normalizedHashtag,
-        tag: normalizedHashtag.startsWith("#") ? normalizedHashtag : `#${normalizedHashtag}`,
-        postsCount: 0,
-      };
+      return;
+    }
 
-      currentTag.postsCount += 1;
-      tagsMap.set(normalizedHashtag, currentTag);
+    placesMap.set(locationKey, {
+      _id: `place-${locationKey.replace(/[^a-z0-9]+/g, "-") || index + 1}`,
+      name: locationName,
+      meta: "1 post",
+      vibe: String(post.caption || "").trim() || "Shared from this place",
+      thumbnailUrl: post.mediaUrl || "",
+      postsCount: 1,
     });
   });
 
-  return Array.from(tagsMap.values())
-    .sort((left, right) => right.postsCount - left.postsCount || left.tag.localeCompare(right.tag))
-    .slice(0, 10);
+  return Array.from(placesMap.values()).map(({ postsCount, ...place }) => place);
 };
 
 const runUserSearch = async (keyword, page, limit) => {
+  console.log("[search][users] Running user search.", {
+    keyword,
+    page,
+    limit,
+    fields: ["displayName", "bio", "email"],
+  });
   const records = await User.aggregate(buildUserSearchPipeline({ keyword, page, limit }));
   const hasMore = records.length > limit;
 
@@ -358,67 +422,31 @@ const runUserSearch = async (keyword, page, limit) => {
 };
 
 const runPostSearch = async (keyword, page, limit) => {
+  console.log("[search][posts] Running post search.", {
+    keyword,
+    page,
+    limit,
+    fields: ["caption", "location", "hashtags"],
+  });
   const records = await Post.aggregate(buildPostSearchPipeline({ keyword, page, limit }));
   const limitedRecords = records.slice(0, limit).map(mapPostSearchResult);
   const hasMore = records.length > limit;
 
   return {
     items: limitedRecords,
-    tags: buildTagResults(keyword, limitedRecords),
     hasMore,
   };
 };
 
-const findUserRecordByFirebaseUid = async (firebaseUid) => {
-  if (!firebaseUid) {
-    return null;
-  }
-
-  return User.findOne({ firebaseUid }).select({ _id: 1 }).lean();
-};
-
-const trimRecentSearches = async (userId) => {
-  const staleSearches = await RecentSearch.find({ userId })
-    .sort({ searchedAt: -1, _id: -1 })
-    .skip(RECENT_SEARCH_LIMIT)
-    .select({ _id: 1 })
-    .lean();
-
-  if (!staleSearches.length) {
-    return;
-  }
-
-  await RecentSearch.deleteMany({
-    _id: {
-      $in: staleSearches.map((search) => search._id),
-    },
+const runTagSearch = async (keyword, limit) => {
+  console.log("[search][tags] Running tag search.", {
+    keyword,
+    limit,
+    field: "hashtags",
   });
-};
+  const records = await Post.aggregate(buildTagSearchPipeline({ keyword, limit }));
 
-const upsertRecentSearch = async (userId, keyword, normalizedKeyword) => {
-  await RecentSearch.findOneAndUpdate(
-    {
-      userId,
-      normalizedKeyword,
-    },
-    {
-      $set: {
-        keyword,
-        searchedAt: new Date(),
-      },
-      $setOnInsert: {
-        userId,
-        normalizedKeyword,
-      },
-    },
-    {
-      upsert: true,
-      new: true,
-      setDefaultsOnInsert: true,
-    },
-  );
-
-  await trimRecentSearches(userId);
+  return records.map(mapTagSearchResult);
 };
 
 const incrementTrendingKeyword = async (keyword, normalizedKeyword) => {
@@ -445,65 +473,63 @@ const incrementTrendingKeyword = async (keyword, normalizedKeyword) => {
   );
 };
 
-const persistSearchMetadata = async (firebaseUid, keyword) => {
+const trackConfirmedSearch = async (keyword) => {
   const normalizedKeyword = toKeywordKey(keyword);
-
-  const [userRecord] = await Promise.all([
-    findUserRecordByFirebaseUid(firebaseUid),
-    incrementTrendingKeyword(keyword, normalizedKeyword),
-  ]);
-
-  if (!userRecord?._id) {
-    console.log("[search] Skipping recent search persistence because no authenticated user was found.");
-    return;
-  }
-
-  await upsertRecentSearch(userRecord._id, keyword, normalizedKeyword);
-  console.log("[search] Recent search saved.", {
-    userId: userRecord._id.toString(),
+  await incrementTrendingKeyword(keyword, normalizedKeyword);
+  console.log("[search] Trending update saved for confirmed search.", {
     keyword,
+    normalizedKeyword,
   });
 };
 
 export const searchContent = async (params = {}, authFirebaseUid = "") => {
-  ensureDatabaseReady();
+  await ensureDatabaseConnection();
   const { keyword, page, limit, persistRecent } = resolveSearchOptions(params);
+  const patterns = buildTokenPatterns(keyword);
 
   console.log("[search] Executing search.", {
     keyword,
+    normalizedKeyword: toKeywordKey(keyword),
     page,
     limit,
-    persistRecent,
+    confirmedSearch: persistRecent,
     isAuthenticated: Boolean(authFirebaseUid),
+    tokens: patterns.tokens,
   });
 
-  const [usersResult, postsResult] = await Promise.all([
+  const [usersResult, postsResult, tagsResult] = await Promise.all([
     runUserSearch(keyword, page, limit),
     runPostSearch(keyword, page, limit),
+    runTagSearch(keyword, limit),
   ]);
 
   if (persistRecent) {
     try {
-      await persistSearchMetadata(authFirebaseUid, keyword);
+      await trackConfirmedSearch(keyword);
     } catch (error) {
-      console.error("Failed to persist search metadata:", error);
+      console.error("Failed to update trending search metadata:", error);
     }
   }
 
   const response = {
     success: true,
     query: keyword,
-    users: usersResult.items,
-    posts: postsResult.items,
-    tags: postsResult.tags,
+    data: {
+      users: usersResult.items,
+      posts: postsResult.items,
+      hashtags: tagsResult,
+      places: buildPlaceResults(postsResult.items),
+    },
     pagination: buildPagination(page, limit, usersResult.hasMore || postsResult.hasMore),
   };
 
   console.log("[search] Search response summary.", {
     keyword,
-    usersCount: response.users.length,
-    postsCount: response.posts.length,
-    tagsCount: response.tags.length,
+    response,
+    usersCount: response.data.users.length,
+    postsCount: response.data.posts.length,
+    hashtagsCount: response.data.hashtags.length,
+    placesCount: response.data.places.length,
     hasMore: response.pagination.hasMore,
   });
 
@@ -511,59 +537,24 @@ export const searchContent = async (params = {}, authFirebaseUid = "") => {
 };
 
 export const getRecentSearches = async (firebaseUid) => {
-  ensureDatabaseReady();
-  const userRecord = await findUserRecordByFirebaseUid(firebaseUid);
-
-  if (!userRecord?._id) {
-    console.log("[search] No recent searches found because user profile is missing.");
-    return [];
-  }
-
-  const records = await RecentSearch.find({ userId: userRecord._id })
-    .sort({ searchedAt: -1, _id: -1 })
-    .limit(RECENT_SEARCH_LIMIT)
-    .select({
-      _id: 0,
-      keyword: 1,
-      searchedAt: 1,
-    })
-    .lean();
-
-  console.log("[search] Loaded recent searches.", {
-    userId: userRecord._id.toString(),
-    count: records.length,
+  console.log("[search] Recent searches are stored locally on device only.", {
+    firebaseUid: Boolean(firebaseUid),
   });
-
-  return records.map((record) => ({
-    keyword: record.keyword,
-    searchedAt: record.searchedAt,
-  }));
+  return [];
 };
 
 export const clearRecentSearches = async (firebaseUid) => {
-  ensureDatabaseReady();
-  const userRecord = await findUserRecordByFirebaseUid(firebaseUid);
-
-  if (!userRecord?._id) {
-    return {
-      deletedCount: 0,
-    };
-  }
-
-  const result = await RecentSearch.deleteMany({ userId: userRecord._id });
-
-  console.log("[search] Cleared recent searches.", {
-    userId: userRecord._id.toString(),
-    deletedCount: result.deletedCount || 0,
+  console.log("[search] Clear recent search request ignored on backend because recents are local only.", {
+    firebaseUid: Boolean(firebaseUid),
   });
 
   return {
-    deletedCount: result.deletedCount || 0,
+    deletedCount: 0,
   };
 };
 
 export const getTrendingSearches = async (params = {}) => {
-  ensureDatabaseReady();
+  await ensureDatabaseConnection();
   const { limit } = resolveTrendingOptions(params);
 
   const records = await TrendingSearch.find({})
