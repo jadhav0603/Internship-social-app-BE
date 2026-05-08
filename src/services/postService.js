@@ -207,6 +207,27 @@ const toPostResponse = (post, user) => {
   };
 };
 
+export const getPostsByFirebaseUid = async (firebaseUid) => {
+  const author = await User.findOne({ firebaseUid });
+  const mongoUserId = author?._id ? author._id.toString() : "";
+
+  const filters = [];
+
+  if (mongoUserId) {
+    filters.push({ userId: mongoUserId, isActive: true });
+  }
+
+  filters.push({ firebaseUid, isActive: true });
+
+  if (author?._id) {
+    filters.push({ author: author._id, isActive: true });
+  }
+
+  const posts = await Post.find({ $or: filters }).sort({ createdAt: -1 });
+
+  return posts.map((post) => toPostResponse(post, author));
+};
+
 export const createPost = async (firebaseUid, payload = {}) => {
   const author = await User.findOne({ firebaseUid });
 
@@ -239,7 +260,7 @@ export const createPost = async (firebaseUid, payload = {}) => {
 
   const postPayload = {
     firebaseUid,
-    userId: firebaseUid,
+    userId: author?._id ? author._id.toString() : firebaseUid,
     caption,
     location,
     postType,
