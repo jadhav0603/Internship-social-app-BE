@@ -1,5 +1,22 @@
 import mongoose from "mongoose";
 
+const normalizeText = (value = "") => String(value ?? "").trim();
+
+const normalizeHashtag = (value = "") => {
+  const normalizedValue = normalizeText(value).replace(/^#+/, "").toLowerCase();
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  return `#${normalizedValue.replace(/[^a-z0-9_]+/g, "")}`;
+};
+
+const normalizeHashtags = (values = []) =>
+  Array.from(
+    new Set((Array.isArray(values) ? values : []).map(normalizeHashtag).filter(Boolean)),
+  );
+
 const mediaSchema = new mongoose.Schema(
   {
     resourceType: {
@@ -84,6 +101,12 @@ const postSchema = new mongoose.Schema(
       default: "",
       maxlength: 120,
     },
+    hashtags: {
+      type: [String],
+      default: [],
+      index: true,
+      set: normalizeHashtags,
+    },
     mediaUrl: {
       type: String,
       trim: true,
@@ -106,6 +129,12 @@ const postSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    likedUsers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
     commentsCount: {
       type: Number,
       default: 0,
@@ -127,6 +156,22 @@ const postSchema = new mongoose.Schema(
 );
 
 postSchema.index({ createdAt: -1 });
+postSchema.index({ caption: 1 }, { name: "post_caption_idx" });
+postSchema.index({ location: 1 }, { name: "post_location_idx" });
+postSchema.index(
+  { caption: "text", location: "text", hashtags: "text" },
+  {
+    name: "post_text_search_idx",
+    weights: {
+      caption: 5,
+      location: 2,
+      hashtags: 4,
+    },
+    partialFilterExpression: {
+      isActive: true,
+    },
+  },
+);
 
 const Post = mongoose.models.Post || mongoose.model("Post", postSchema);
 

@@ -8,6 +8,27 @@ const SUPPORTED_RESOURCE_TYPES = new Set(["image", "video"]);
 const SUPPORTED_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
 
 const normalizeText = (value = "") => String(value).trim();
+const normalizeHashtag = (value = "") => {
+  const normalizedValue = normalizeText(value).replace(/^#+/, "").toLowerCase();
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  return `#${normalizedValue.replace(/[^a-z0-9_]+/g, "")}`;
+};
+
+const extractHashtagsFromCaption = (caption = "") =>
+  Array.from(new Set((caption.match(/#[a-z0-9_]+/gi) || []).map(normalizeHashtag).filter(Boolean)));
+
+const normalizeHashtags = (hashtags = [], caption = "") => {
+  const sourceHashtags = Array.isArray(hashtags) ? hashtags : [];
+  const normalizedHashtags = sourceHashtags
+    .map(normalizeHashtag)
+    .filter(Boolean);
+
+  return Array.from(new Set([...normalizedHashtags, ...extractHashtagsFromCaption(caption)]));
+};
 
 const buildUsername = (user) => {
   const source =
@@ -119,6 +140,7 @@ const toPostResponse = (post, user) => {
       isVerified: Boolean(user?.emailVerified),
     },
     location: post.location,
+    hashtags: Array.isArray(post.hashtags) ? post.hashtags : [],
     imageUrl: mediaPreviewUrl,
     mediaUrl: hasMediaObject ? post.media.secureUrl : fallbackMediaUrl,
     mediaType: hasMediaObject ? post.media.resourceType : fallbackMediaType || undefined,
@@ -135,6 +157,27 @@ const toPostResponse = (post, user) => {
   };
 };
 
+export const getPostsByFirebaseUid = async (firebaseUid) => {
+  const author = await User.findOne({ firebaseUid });
+  const mongoUserId = author?._id ? author._id.toString() : "";
+
+  const filters = [];
+
+  if (mongoUserId) {
+    filters.push({ userId: mongoUserId, isActive: true });
+  }
+
+  filters.push({ firebaseUid, isActive: true });
+
+  if (author?._id) {
+    filters.push({ author: author._id, isActive: true });
+  }
+
+  const posts = await Post.find({ $or: filters }).sort({ createdAt: -1 });
+
+  return posts.map((post) => toPostResponse(post, author));
+};
+
 export const createPost = async (firebaseUid, payload = {}) => {
   const author = await User.findOne({ firebaseUid });
 
@@ -143,6 +186,7 @@ export const createPost = async (firebaseUid, payload = {}) => {
   const privacy = normalizePrivacy(payload.privacy);
   const mediaUrl = normalizeText(payload.mediaUrl);
   const mediaType = normalizeText(payload.mediaType);
+  const hashtags = normalizeHashtags(payload.hashtags, caption);
   const media =
     payload.media || mediaUrl
       ? normalizeMedia(payload.media, mediaUrl, mediaType)
@@ -168,9 +212,10 @@ export const createPost = async (firebaseUid, payload = {}) => {
 
   const postPayload = {
     firebaseUid,
-    userId: firebaseUid,
+    userId: author?._id ? author._id.toString() : firebaseUid,
     caption,
     location,
+    hashtags,
     mediaUrl: normalizedMediaUrl,
     mediaType: normalizedMediaType || undefined,
     privacy,
@@ -184,4 +229,38 @@ export const createPost = async (firebaseUid, payload = {}) => {
   const post = await Post.create(postPayload);
 
   return toPostResponse(post, author);
+};
+
+export const getFeed = async ({ cursor, limit = 10 }) => {
+  const query = { isActive: true, privacy: "public" };
+
+  if (cursor) {
+    const [cursorTime, cursorId] = cursor.split("_");
+    query.$or = [
+      { createdAt: { $lt: new Date(cursorTime) } },
+      {
+        createdAt: new Date(cursorTime),
+        _id: { $lt: cursorId },
+      },
+    ];
+  }
+
+  const posts = await Post.find(query)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limit + 1)
+    .populate("author");
+
+  const hasMore = posts.length > limit;
+  const results = hasMore ? posts.slice(0, limit) : posts;
+
+  let nextCursor = null;
+  if (hasMore) {
+    const lastPost = results[results.length - 1];
+    nextCursor = `${lastPost.createdAt.toISOString()}_${lastPost._id}`;
+  }
+
+  return {
+    posts: results.map((p) => toPostResponse(p, p.author)),
+    nextCursor,
+  };
 };
