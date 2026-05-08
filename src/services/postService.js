@@ -230,3 +230,37 @@ export const createPost = async (firebaseUid, payload = {}) => {
 
   return toPostResponse(post, author);
 };
+
+export const getFeed = async ({ cursor, limit = 10 }) => {
+  const query = { isActive: true, privacy: "public" };
+
+  if (cursor) {
+    const [cursorTime, cursorId] = cursor.split("_");
+    query.$or = [
+      { createdAt: { $lt: new Date(cursorTime) } },
+      {
+        createdAt: new Date(cursorTime),
+        _id: { $lt: cursorId },
+      },
+    ];
+  }
+
+  const posts = await Post.find(query)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limit + 1)
+    .populate("author");
+
+  const hasMore = posts.length > limit;
+  const results = hasMore ? posts.slice(0, limit) : posts;
+
+  let nextCursor = null;
+  if (hasMore) {
+    const lastPost = results[results.length - 1];
+    nextCursor = `${lastPost.createdAt.toISOString()}_${lastPost._id}`;
+  }
+
+  return {
+    posts: results.map((p) => toPostResponse(p, p.author)),
+    nextCursor,
+  };
+};
