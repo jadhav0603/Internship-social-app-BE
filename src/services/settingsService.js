@@ -11,6 +11,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WEBSITE_REGEX = /^https?:\/\/.+/i;
 const TIME_HH_MM_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DAY_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const ABOUT_MAX_LENGTH = 160;
 
 const httpError = (statusCode, message) => {
   const error = new Error(message);
@@ -86,6 +87,13 @@ const toBlockedAccountsResponse = (blockedAccounts = []) =>
 
 const toSettingsResponse = (user, settings) => {
   const resolvedPhotoURL = user.photoURL || user.profileImage || user.googlePhotoURL || "";
+  const rawProfile = settings.profile?.toObject ? settings.profile.toObject() : settings.profile || {};
+  const resolvedAbout = rawProfile.bio || user.bio || "";
+  const resolvedProfile = {
+    ...rawProfile,
+    bio: resolvedAbout,
+    about: resolvedAbout,
+  };
 
   return {
     user: {
@@ -94,12 +102,14 @@ const toSettingsResponse = (user, settings) => {
       email: user.email,
       displayName: user.displayName,
       photoURL: resolvedPhotoURL,
+      bio: resolvedAbout,
+      about: resolvedAbout,
       emailVerified: user.emailVerified,
       createdAt: user.createdAt || null,
       updatedAt: user.updatedAt || null,
     },
     settings: {
-      profile: settings.profile,
+      profile: resolvedProfile,
       privacy: settings.privacy,
       preferences: settings.preferences,
       notifications: settings.notifications,
@@ -163,8 +173,14 @@ const buildProfileUpdate = (payload = {}) => {
     settingsUpdate["profile.username"] = username;
   }
 
-  if (payload.bio !== undefined) {
-    settingsUpdate["profile.bio"] = sanitizeString(payload.bio, 160);
+  const hasAboutUpdate = payload.about !== undefined || payload.bio !== undefined;
+  if (hasAboutUpdate) {
+    const nextAbout = sanitizeString(
+      payload.about !== undefined ? payload.about : payload.bio,
+      ABOUT_MAX_LENGTH,
+    );
+    settingsUpdate["profile.bio"] = nextAbout;
+    userUpdate.bio = nextAbout;
   }
 
   if (payload.website !== undefined) {
