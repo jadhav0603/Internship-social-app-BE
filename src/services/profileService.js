@@ -104,12 +104,6 @@ export const getProfileByFirebaseUid = async (firebaseUid) => {
   return getProfilePayload(user);
 };
 
-export const getProfileById = async (userId) => {
-  if (!mongoose.Types.ObjectId.isValid(userId)) {
-    throw new Error("Invalid user id.");
-  }
-
-  const user = await User.findById(userId);
 export const getProfileByIdentifier = async (identifier) => {
   const normalizedIdentifier = typeof identifier === "string" ? identifier.trim() : "";
 
