@@ -375,7 +375,7 @@ const ensureConversation = async (currentUserId, otherUserId) => {
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         upsert: true,
         setDefaultsOnInsert: true,
       },
