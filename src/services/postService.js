@@ -557,6 +557,9 @@ export const createPost = async (firebaseUid, payload = {}) => {
   return toPostResponse(post, author);
 };
 
+
+
+
 const getAuthorIdFromPost = (post) => {
   if (post?.author?._id) {
     return post.author._id.toString();
