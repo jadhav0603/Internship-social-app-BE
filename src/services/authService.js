@@ -67,12 +67,15 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
 
   const existingUser = await User.findOne({ firebaseUid: firebaseUser.uid });
   const requestedDisplayName = normalizeDisplayName(options.displayName);
+  const existingDisplayName = normalizeDisplayName(existingUser?.displayName);
+  const firebaseDisplayName = normalizeDisplayName(getDisplayName(firebaseUser));
   const nextGooglePhotoURL = normalizePhotoUrl(firebaseUser.picture || existingUser?.googlePhotoURL || "");
   const nextProfileImage = normalizePhotoUrl(existingUser?.profileImage || "");
   const update = {
     firebaseUid: firebaseUser.uid,
     email: firebaseUser.email || "",
-    displayName: requestedDisplayName || getDisplayName(firebaseUser),
+    // Keep MongoDB profile edits stable across app reloads unless client sends an explicit new name.
+    displayName: requestedDisplayName || existingDisplayName || firebaseDisplayName,
     googlePhotoURL: nextGooglePhotoURL,
     profileImage: nextProfileImage,
     photoURL: nextProfileImage || nextGooglePhotoURL,

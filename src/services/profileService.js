@@ -2,6 +2,7 @@ import Friendship from "../models/friendshipModel.js";
 import Post from "../models/postModel.js";
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
+import { updateFirebaseUserDisplayName } from "../config/firebaseAdmin.js";
 
 const ABOUT_MAX_LENGTH = 160;
 
@@ -126,9 +127,12 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
   }
 
   const nextUpdates = {};
+  let hasDisplayNameChange = false;
 
   if (Object.prototype.hasOwnProperty.call(updates, "displayName")) {
     nextUpdates.displayName = normalizeDisplayName(updates.displayName);
+    hasDisplayNameChange =
+      Boolean(nextUpdates.displayName) && nextUpdates.displayName !== normalizeDisplayName(currentUser.displayName);
   }
 
   const hasAboutUpdate =
@@ -159,6 +163,10 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
 
     nextUpdates.profileImage = nextProfileImage;
     nextUpdates.photoURL = nextProfileImage || nextGooglePhotoURL;
+  }
+
+  if (hasDisplayNameChange) {
+    await updateFirebaseUserDisplayName(firebaseUid, nextUpdates.displayName);
   }
 
   const user = await User.findOneAndUpdate(

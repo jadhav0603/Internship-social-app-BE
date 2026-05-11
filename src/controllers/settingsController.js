@@ -1,6 +1,7 @@
 import {
   blockAccount,
   changePassword,
+  getBlockAccountSuggestions,
   getBlockedAccounts,
   getTimeManagementData,
   getMySettings,
@@ -148,6 +149,21 @@ export const getAuthenticatedUserBlockedAccounts = async (req, res) => {
   }
 };
 
+export const getAuthenticatedUserBlockSuggestions = async (req, res) => {
+  try {
+    const data = await getBlockAccountSuggestions(req.authUser, {
+      q: req.query?.q,
+      limit: req.query?.limit,
+    });
+    return res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    return sendError(res, error, "Failed to fetch block suggestions.");
+  }
+};
+
 export const blockAuthenticatedUserAccount = async (req, res) => {
   try {
     const data = await blockAccount(req.authUser, req.body);
@@ -176,10 +192,14 @@ export const unblockAuthenticatedUserAccount = async (req, res) => {
 
 export const changeAuthenticatedUserPassword = async (req, res) => {
   try {
-    await changePassword(req.authUser, req.body);
+    const result = await changePassword(req.authUser, req.body);
     return res.status(200).json({
       success: true,
-      message: "Password changed successfully. Please sign in again.",
+      message:
+        result?.mode === "created"
+          ? "Password created successfully. You can now sign in using Google or email/password."
+          : "Password changed successfully. Please sign in again.",
+      data: result || { mode: "changed" },
     });
   } catch (error) {
     return sendError(res, error, "Failed to change password.");

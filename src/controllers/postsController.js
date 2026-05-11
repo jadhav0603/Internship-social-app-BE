@@ -72,7 +72,11 @@ export const getFeedPosts = async (req, res) => {
     const limit = parseInt(req.query.limit, 10) || 10;
     const firebaseUid = getAuthenticatedUid(req);
 
-    const data = await getFeed({cursor, limit, firebaseUid});
+    const data = await getFeed({
+      cursor,
+      limit,
+      viewerFirebaseUid: getAuthenticatedUid(req),
+    });
 
     return res.status(200).json({
       success: true,
@@ -82,25 +86,6 @@ export const getFeedPosts = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: error.message || "Unable to fetch feed.",
-    });
-  }
-};
-
-export const toggleSavePostController = async (req, res) => {
-  try {
-    const result = await toggleSavePost(
-      getAuthenticatedUid(req),
-      req.params.postId
-    );
-
-    return res.status(200).json({
-      success: true,
-      data: result,
-    });
-  } catch (error) {
-    return res.status(400).json({
-      success: false,
-      message: error.message || "Unable to toggle post save.",
     });
   }
 };

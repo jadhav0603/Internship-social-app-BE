@@ -1,8 +1,12 @@
+import mongoose from "mongoose";
 import {
+  getFirebaseUserAuthProviders,
   revokeFirebaseRefreshTokens,
+  updateFirebaseUserDisplayName,
   updateFirebaseUserEmail,
   updateFirebaseUserPassword,
 } from "../config/firebaseAdmin.js";
+import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
 
@@ -80,7 +84,11 @@ const toBlockedAccountsResponse = (blockedAccounts = []) =>
   blockedAccounts
     .map((entry) => ({
       id: entry?._id?.toString() || "",
-      username: entry?.username || "",
+      accountId: entry?.userId?.toString() || "",
+      firebaseUid: entry?.firebaseUid || "",
+      username: entry?.username || entry?.displayName || entry?.email || "",
+      displayName: entry?.displayName || entry?.username || "",
+      email: entry?.email || "",
       blockedAt: entry?.blockedAt || null,
     }))
     .filter((entry) => entry.id && entry.username);
@@ -450,6 +458,21 @@ const sanitizeUsageByDaySeconds = (usageByDaySeconds) => {
 };
 
 const escapeRegex = (value = "") => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const normalizeLower = (value) => String(value || "").trim().toLowerCase();
+
+const getFriendIdSet = async (userId) => {
+  const friendships = await Friendship.find({
+    $or: [{ userA: userId }, { userB: userId }],
+  }).select("userA userB");
+
+  const friendIds = new Set();
+  friendships.forEach((row) => {
+    const friendId = row.userA.equals(userId) ? row.userB.toString() : row.userA.toString();
+    friendIds.add(friendId);
+  });
+
+  return friendIds;
+};
 
 const normalizeBlockedName = (name) => {
   if (typeof name !== "string") {
@@ -466,6 +489,107 @@ const normalizeBlockedName = (name) => {
   }
 
   return cleaned;
+};
+
+const findUserByBlockName = async (requestedName) => {
+  const requestedNameRegex = new RegExp(`^${escapeRegex(requestedName)}$`, "i");
+  const requestedEmail = requestedName.toLowerCase();
+  const requestedNameLower = requestedName.toLowerCase();
+  const matchedUsers = await User.find({
+    $or: [{ displayName: requestedNameRegex }, { email: requestedEmail }],
+  })
+    .limit(5)
+    .sort({ createdAt: 1 });
+
+  if (!matchedUsers || matchedUsers.length === 0) {
+    throw httpError(404, "No account found with that name.");
+  }
+
+  const emailMatch = matchedUsers.find(
+    (entry) => (entry.email || "").trim().toLowerCase() === requestedEmail,
+  );
+
+  const displayNameMatches = matchedUsers.filter(
+    (entry) => (entry.displayName || "").trim().toLowerCase() === requestedNameLower,
+  );
+
+  if (!emailMatch && displayNameMatches.length > 1) {
+    throw httpError(409, "Multiple accounts found with that name. Use email to block exact account.");
+  }
+
+  const matchedUser = emailMatch || displayNameMatches[0];
+  if (!matchedUser) {
+    throw httpError(404, "No account found with that name.");
+  }
+
+  return matchedUser;
+};
+
+const findUserByBlockAccountId = async (accountIdRaw) => {
+  if (typeof accountIdRaw !== "string" || !accountIdRaw.trim()) {
+    throw httpError(400, "accountId is required.");
+  }
+
+  const accountId = accountIdRaw.trim();
+  if (!mongoose.Types.ObjectId.isValid(accountId)) {
+    throw httpError(400, "accountId is invalid.");
+  }
+
+  const matchedUser = await User.findById(accountId);
+  if (!matchedUser) {
+    throw httpError(404, "No account found with that id.");
+  }
+
+  return matchedUser;
+};
+
+const isAlreadyBlocked = (blockedAccounts = [], matchedUser) => {
+  const matchedUserId = matchedUser._id.toString();
+  const matchedFirebaseUid = String(matchedUser.firebaseUid || "").trim();
+  const matchedEmail = normalizeLower(matchedUser.email);
+  const matchedDisplayName = normalizeLower(matchedUser.displayName);
+
+  return blockedAccounts.some((entry) => {
+    const blockedUserId = entry?.userId?.toString() || "";
+    const blockedFirebaseUid = String(entry?.firebaseUid || "").trim();
+    const blockedEmail = normalizeLower(entry?.email);
+    const blockedUsername = normalizeLower(entry?.username);
+    const blockedDisplayName = normalizeLower(entry?.displayName);
+
+    return (
+      (blockedUserId && blockedUserId === matchedUserId) ||
+      (blockedFirebaseUid && blockedFirebaseUid === matchedFirebaseUid) ||
+      (blockedEmail && blockedEmail === matchedEmail) ||
+      (blockedUsername && (blockedUsername === matchedDisplayName || blockedUsername === matchedEmail)) ||
+      (blockedDisplayName && blockedDisplayName === matchedDisplayName)
+    );
+  });
+};
+
+const toBlockSuggestion = (user, friendIdSet) => ({
+  id: user._id.toString(),
+  displayName: user.displayName || user.email?.split("@")[0] || "User",
+  username: user.displayName || user.email?.split("@")[0] || "user",
+  email: user.email || "",
+  photoURL: user.photoURL || user.profileImage || user.googlePhotoURL || "",
+  isFriend: friendIdSet.has(user._id.toString()),
+});
+
+const toCandidateScore = (candidate, normalizedQuery) => {
+  const displayName = normalizeLower(candidate.displayName);
+  const email = normalizeLower(candidate.email);
+  const startsWithMatch = displayName.startsWith(normalizedQuery) || email.startsWith(normalizedQuery);
+
+  if (candidate.isFriend && startsWithMatch) {
+    return 0;
+  }
+  if (candidate.isFriend) {
+    return 1;
+  }
+  if (startsWithMatch) {
+    return 2;
+  }
+  return 3;
 };
 
 const applySettingsUpdate = async (authUser, buildUpdate, payload) => {
@@ -503,6 +627,9 @@ export const updateProfileSettings = async (authUser, payload = {}) => {
   const settings = await ensureSettings(user._id);
 
   const { userUpdate, settingsUpdate } = buildProfileUpdate(payload);
+  const hasDisplayNameUpdate =
+    Object.prototype.hasOwnProperty.call(userUpdate, "displayName") &&
+    userUpdate.displayName !== user.displayName;
 
   if (
     Object.prototype.hasOwnProperty.call(userUpdate, "email") &&
@@ -510,6 +637,10 @@ export const updateProfileSettings = async (authUser, payload = {}) => {
   ) {
     await updateFirebaseUserEmail(authUser.uid, userUpdate.email);
     userUpdate.emailVerified = false;
+  }
+
+  if (hasDisplayNameUpdate) {
+    await updateFirebaseUserDisplayName(authUser.uid, userUpdate.displayName);
   }
 
   let latestUser = user;
@@ -629,58 +760,113 @@ export const getBlockedAccounts = async (authUser) => {
   return toBlockedAccountsResponse(settings.blockedAccounts);
 };
 
+export const getBlockAccountSuggestions = async (authUser, payload = {}) => {
+  const user = await ensureUser(authUser);
+  const settings = await ensureSettings(user._id);
+
+  const normalizedQuery = typeof payload.q === "string" ? payload.q.trim() : "";
+  const parsedLimit = Number(payload.limit);
+  const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(Math.floor(parsedLimit), 1), 25) : 12;
+
+  const [friendIdSet, blockedAccounts] = await Promise.all([
+    getFriendIdSet(user._id),
+    Promise.resolve(settings.blockedAccounts || []),
+  ]);
+
+  const blockedUserIdSet = new Set(
+    blockedAccounts
+      .map((entry) => entry?.userId?.toString())
+      .filter(Boolean),
+  );
+  const excludedUserIds = [user._id.toString(), ...Array.from(blockedUserIdSet)];
+  const excludedObjectIds = excludedUserIds
+    .filter((entry) => mongoose.Types.ObjectId.isValid(entry))
+    .map((entry) => new mongoose.Types.ObjectId(entry));
+
+  const baseMatch = {
+    _id: { $nin: excludedObjectIds },
+  };
+
+  let users = [];
+
+  if (!normalizedQuery) {
+    const friendObjectIds = Array.from(friendIdSet)
+      .filter((entry) => mongoose.Types.ObjectId.isValid(entry))
+      .map((entry) => new mongoose.Types.ObjectId(entry));
+
+    if (friendObjectIds.length === 0) {
+      return [];
+    }
+
+    users = await User.find({
+      ...baseMatch,
+      _id: { $in: friendObjectIds, $nin: excludedObjectIds },
+    })
+      .select("displayName email photoURL profileImage googlePhotoURL")
+      .sort({ displayName: 1, email: 1 })
+      .limit(limit);
+
+    return users.map((entry) => toBlockSuggestion(entry, friendIdSet));
+  }
+
+  const queryRegex = new RegExp(escapeRegex(normalizedQuery), "i");
+  users = await User.find({
+    ...baseMatch,
+    $or: [{ displayName: queryRegex }, { email: queryRegex }],
+  })
+    .select("displayName email photoURL profileImage googlePhotoURL")
+    .limit(Math.max(limit * 6, 40));
+
+  const rankedCandidates = users
+    .map((entry) => toBlockSuggestion(entry, friendIdSet))
+    .sort((left, right) => {
+      const leftScore = toCandidateScore(left, normalizeLower(normalizedQuery));
+      const rightScore = toCandidateScore(right, normalizeLower(normalizedQuery));
+      if (leftScore !== rightScore) {
+        return leftScore - rightScore;
+      }
+
+      const leftName = normalizeLower(left.displayName);
+      const rightName = normalizeLower(right.displayName);
+      if (leftName !== rightName) {
+        return leftName.localeCompare(rightName);
+      }
+
+      return normalizeLower(left.email).localeCompare(normalizeLower(right.email));
+    })
+    .slice(0, limit);
+
+  return rankedCandidates;
+};
+
 export const blockAccount = async (authUser, payload = {}) => {
-  const requestedName = normalizeBlockedName(payload.name ?? payload.username ?? "");
   const user = await ensureUser(authUser);
   const settings = await ensureSettings(user._id);
   const blockedAccounts = settings.blockedAccounts || [];
-
-  const requestedNameRegex = new RegExp(`^${escapeRegex(requestedName)}$`, "i");
-  const requestedEmail = requestedName.toLowerCase();
-  const requestedNameLower = requestedName.toLowerCase();
-  const matchedUsers = await User.find({
-    $or: [{ displayName: requestedNameRegex }, { email: requestedEmail }],
-  })
-    .limit(5)
-    .sort({ createdAt: 1 });
-
-  if (!matchedUsers || matchedUsers.length === 0) {
-    throw httpError(404, "No account found with that name.");
-  }
-
-  const emailMatch = matchedUsers.find(
-    (entry) => (entry.email || "").trim().toLowerCase() === requestedEmail,
-  );
-
-  const displayNameMatches = matchedUsers.filter(
-    (entry) => (entry.displayName || "").trim().toLowerCase() === requestedNameLower,
-  );
-
-  if (!emailMatch && displayNameMatches.length > 1) {
-    throw httpError(409, "Multiple accounts found with that name. Use email to block exact account.");
-  }
-
-  const matchedUser = emailMatch || displayNameMatches[0];
-
-  if (!matchedUser) {
-    throw httpError(404, "No account found with that name.");
-  }
+  const requestedAccountId = payload.accountId ?? payload.userId ?? payload.id;
+  const matchedUser = requestedAccountId
+    ? await findUserByBlockAccountId(requestedAccountId)
+    : await findUserByBlockName(normalizeBlockedName(payload.name ?? payload.username ?? ""));
 
   if (matchedUser.firebaseUid === authUser.uid) {
     throw httpError(400, "You cannot block your own account.");
   }
 
-  const blockedName = (matchedUser.displayName || requestedName).trim();
-  const blockedNameLower = blockedName.toLowerCase();
-
-  const existing = blockedAccounts.some(
-    (entry) => (entry.username || "").trim().toLowerCase() === blockedNameLower,
-  );
-  if (existing) {
+  if (isAlreadyBlocked(blockedAccounts, matchedUser)) {
     throw httpError(409, "This account is already blocked.");
   }
 
+  const blockedName = (
+    matchedUser.displayName ||
+    matchedUser.email?.split("@")[0] ||
+    `user-${matchedUser._id.toString().slice(-6)}`
+  ).trim();
+
   blockedAccounts.unshift({
+    userId: matchedUser._id,
+    firebaseUid: matchedUser.firebaseUid || "",
+    displayName: matchedUser.displayName || blockedName,
+    email: matchedUser.email || "",
     username: blockedName,
     blockedAt: new Date(),
   });
@@ -717,10 +903,6 @@ export const changePassword = async (authUser, payload = {}) => {
   const newPassword = payload?.newPassword;
   const confirmPassword = payload?.confirmPassword;
 
-  if (typeof currentPassword !== "string" || !currentPassword.trim()) {
-    throw httpError(400, "currentPassword is required.");
-  }
-
   if (typeof newPassword !== "string" || newPassword.trim().length < 8) {
     throw httpError(400, "newPassword must be at least 8 characters long.");
   }
@@ -733,15 +915,6 @@ export const changePassword = async (authUser, payload = {}) => {
     throw httpError(400, "newPassword and confirmPassword do not match.");
   }
 
-  if (currentPassword.trim() === newPassword.trim()) {
-    throw httpError(400, "New password must be different from current password.");
-  }
-
-  const signInProvider = authUser?.firebase?.sign_in_provider || "password";
-  if (signInProvider !== "password") {
-    throw httpError(400, "Password changes are only supported for password accounts.");
-  }
-
   if (!isRecentSignIn(authUser.auth_time)) {
     throw httpError(
       401,
@@ -749,8 +922,42 @@ export const changePassword = async (authUser, payload = {}) => {
     );
   }
 
-  await updateFirebaseUserPassword(authUser.uid, newPassword.trim());
+  const passwordToSet = newPassword.trim();
+  const normalizedCurrent = typeof currentPassword === "string" ? currentPassword.trim() : "";
+  let allowCreateWithoutCurrent = false;
+  const signInProvider = authUser?.firebase?.sign_in_provider || "";
+  const isGoogleSession = signInProvider === "google.com" || signInProvider === "google";
+  try {
+    const linkedProviders = await getFirebaseUserAuthProviders(authUser.uid);
+    const hasGoogleProvider = linkedProviders.includes("google.com");
+    const hasPasswordProvider = linkedProviders.includes("password");
+    allowCreateWithoutCurrent = (hasGoogleProvider && !hasPasswordProvider) || isGoogleSession;
+  } catch (error) {
+    allowCreateWithoutCurrent = isGoogleSession;
+    console.warn(
+      "Failed to inspect linked Firebase providers for password mode detection:",
+      error?.message || error,
+    );
+  }
+
+  const shouldRequireCurrent = !allowCreateWithoutCurrent;
+
+  if (shouldRequireCurrent) {
+    if (!normalizedCurrent) {
+      throw httpError(400, "currentPassword is required.");
+    }
+
+    if (normalizedCurrent === passwordToSet) {
+      throw httpError(400, "New password must be different from current password.");
+    }
+  }
+
+  await updateFirebaseUserPassword(authUser.uid, passwordToSet);
   await revokeFirebaseRefreshTokens(authUser.uid);
+
+  return {
+    mode: allowCreateWithoutCurrent ? "created" : "changed",
+  };
 };
 
 export const logoutFromAllSessions = async (authUser) => {

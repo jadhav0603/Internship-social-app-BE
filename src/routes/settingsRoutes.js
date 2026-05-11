@@ -3,6 +3,7 @@ import {
   blockAuthenticatedUserAccount,
   changeAuthenticatedUserPassword,
   getAuthenticatedUserBlockedAccounts,
+  getAuthenticatedUserBlockSuggestions,
   getAuthenticatedUserSettings,
   getAuthenticatedUserTimeManagement,
   logoutAuthenticatedUser,
@@ -31,6 +32,7 @@ settingsRouter.put("/time-management", updateAuthenticatedUserTimeManagementSett
 settingsRouter.post("/time-management/usage", syncAuthenticatedUserTimeUsageSession);
 settingsRouter.post("/time-management/usage/snapshot", syncAuthenticatedUserTimeUsageSnapshot);
 settingsRouter.get("/blocked", getAuthenticatedUserBlockedAccounts);
+settingsRouter.get("/blocked/suggestions", getAuthenticatedUserBlockSuggestions);
 settingsRouter.post("/blocked", blockAuthenticatedUserAccount);
 settingsRouter.delete("/blocked/:blockedAccountId", unblockAuthenticatedUserAccount);
 settingsRouter.put("/password", changeAuthenticatedUserPassword);
