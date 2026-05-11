@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   createCommentController,
   deleteCommentController,
+  getCommentContextController,
   listCommentRepliesController,
   listPostCommentsController,
   pinCommentController,
@@ -78,6 +79,8 @@ commentRouter
   .route("/comments/:commentId/replies")
   .post(commentRateLimit, validateRequest(requireCommentBody), replyToCommentController)
   .get(listCommentRepliesController);
+
+commentRouter.get("/comments/:commentId/context", getCommentContextController);
 
 commentRouter
   .route("/comments/:commentId")

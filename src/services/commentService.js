@@ -256,6 +256,47 @@ const sendReplyNotification = async ({ reply, parentComment, actor }) => {
   }
 };
 
+/**
+ * Send push notifications to all mentioned users.
+ * Fires all pushes in parallel and swallows individual failures.
+ */
+const sendMentionNotifications = async ({ mentions, comment, actor, post }) => {
+  if (!mentions || mentions.length === 0) {
+    return;
+  }
+
+  const actorId = actor._id.toString();
+  const postId = (comment.postId || post?._id)?.toString();
+  const commentId = comment._id?.toString();
+  const topLevelCommentId =
+    comment.parentId?._id?.toString?.() ||
+    comment.parentId?.toString?.() ||
+    commentId ||
+    "";
+  const actorName = actor.displayName || actor.email?.split("@")[0] || "Someone";
+  // Trim body to 80 chars
+  const bodyPreview = (comment.text || "").slice(0, 80);
+
+  await Promise.allSettled(
+    mentions
+      .filter((u) => u._id.toString() !== actorId) // skip self-mention
+      .map((user) =>
+        sendPushToUser({
+          userId: user._id.toString(),
+          title: `${actorName} mentioned you`,
+          body: bodyPreview || "You were mentioned in a comment.",
+          data: {
+            type: "comment_mention",
+            postId: postId || "",
+            commentId: commentId || "",
+            topLevelCommentId,
+            actorId,
+          },
+        }),
+      ),
+  );
+};
+
 const normalizeSort = (sort) => {
   switch (normalizeText(sort).toLowerCase()) {
     case "oldest":
@@ -308,6 +349,9 @@ export const createComment = async ({ postId, currentUser, text, mentionedUserId
     postId: post._id.toString(),
     comment: response,
   });
+
+  // Fire mention notifications (non-blocking)
+  sendMentionNotifications({ mentions, comment, actor: currentUser, post }).catch(() => {});
 
   return response;
 };
@@ -375,6 +419,46 @@ export const listCommentReplies = async ({ commentId, currentUser, query = {} })
   };
 };
 
+export const getCommentContext = async ({ commentId, currentUser }) => {
+  const targetComment = await loadCommentOrThrow(commentId);
+  const topLevelCommentId =
+    targetComment.parentId?._id?.toString?.() ||
+    targetComment.parentId?.toString?.() ||
+    targetComment._id.toString();
+
+  const [post, topLevelComment] = await Promise.all([
+    loadPostOrThrow(targetComment.postId),
+    topLevelCommentId === targetComment._id.toString()
+      ? Promise.resolve(targetComment)
+      : loadCommentOrThrow(topLevelCommentId),
+  ]);
+
+  const targetIds =
+    topLevelCommentId === targetComment._id.toString()
+      ? [targetComment._id]
+      : [topLevelComment._id, targetComment._id];
+  const summaryMap = await buildLikeSummaryMap({
+    targetType: "comment",
+    targetIds,
+    currentUserId: currentUser?._id || null,
+  });
+
+  return {
+    postId: post._id.toString(),
+    topLevelCommentId,
+    topLevelComment: toCommentResponse(topLevelComment, {
+      currentUser,
+      post,
+      likeSummary: summaryMap[topLevelComment._id.toString()],
+    }),
+    targetComment: toCommentResponse(targetComment, {
+      currentUser,
+      post,
+      likeSummary: summaryMap[targetComment._id.toString()],
+    }),
+  };
+};
+
 export const replyToComment = async ({
   commentId,
   currentUser,
@@ -432,6 +516,9 @@ export const replyToComment = async ({
     parentComment,
     actor: currentUser,
   });
+
+  // Fire mention notifications (non-blocking)
+  sendMentionNotifications({ mentions, comment: reply, actor: currentUser, post }).catch(() => {});
 
   return response;
 };
