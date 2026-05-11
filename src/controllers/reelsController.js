@@ -3,6 +3,54 @@ import FriendRequest from "../models/friendRequestModel.js";
 import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
 import { sendFriendRequest, serviceErrorToResponse } from "../services/friendService.js";
+import env from "../config/env.js";
+
+const normalizeText = (value = "") => String(value ?? "").trim();
+
+const extractCloudinaryPublicId = (secureUrl = "") => {
+  const normalizedUrl = normalizeText(secureUrl);
+
+  if (!normalizedUrl || !env.cloudinaryCloudName) {
+    return "";
+  }
+
+  const uploadMarker = "/upload/";
+  const markerIndex = normalizedUrl.indexOf(uploadMarker);
+
+  if (markerIndex === -1) {
+    return "";
+  }
+
+  const assetPath = normalizedUrl.slice(markerIndex + uploadMarker.length);
+  const pathSegments = assetPath.split("/");
+  let firstPublicIdSegment = 0;
+
+  while (
+    firstPublicIdSegment < pathSegments.length &&
+    !/^v\d+$/.test(pathSegments[firstPublicIdSegment]) &&
+    (pathSegments[firstPublicIdSegment].includes(",") ||
+      /^[a-z]+_[^/]+$/.test(pathSegments[firstPublicIdSegment]))
+  ) {
+    firstPublicIdSegment += 1;
+  }
+
+  const withoutTransform = pathSegments.slice(firstPublicIdSegment).join("/");
+  const withoutVersion = withoutTransform.replace(/^v\d+\//, "");
+  const cleanPath = withoutVersion.split("?")[0];
+
+  return cleanPath.replace(/\.[^/.]+$/, "");
+};
+
+const getPlayableVideoUrl = (reel = {}) => {
+  const storedUrl = normalizeText(reel.media?.secureUrl || reel.mediaUrl);
+  const publicId = normalizeText(reel.media?.publicId) || extractCloudinaryPublicId(storedUrl);
+
+  if (!env.cloudinaryCloudName || !publicId) {
+    return storedUrl;
+  }
+
+  return `https://res.cloudinary.com/${env.cloudinaryCloudName}/video/upload/vc_h264,q_auto:good/${publicId}.mp4`;
+};
 
 export const getReelsFeed = async (req, res) => {
   try {
@@ -11,7 +59,12 @@ export const getReelsFeed = async (req, res) => {
     const skip = (page - 1) * limit;
 
     const reels = await Post.find({
-      postType: "video",
+      isActive: { $ne: false },
+      $or: [
+        { postType: "video" },
+        { "media.resourceType": "video" },
+        { mediaType: "video" },
+      ],
     })
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -52,7 +105,8 @@ export const getReelsFeed = async (req, res) => {
         return {
           ...reel,
           id: reelId.toString(),
-          mediaUrl: reel.mediaUrl || reel.media?.secureUrl || "",
+          mediaUrl: getPlayableVideoUrl(reel),
+          mediaType: reel.media?.resourceType || reel.mediaType || "video",
           thumbnailUrl: reel.media?.thumbnailUrl || "",
           author: reel.author
             ? {

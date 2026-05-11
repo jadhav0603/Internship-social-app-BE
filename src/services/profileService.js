@@ -1,4 +1,9 @@
+import Friendship from "../models/friendshipModel.js";
+import Post from "../models/postModel.js";
 import User from "../models/userModel.js";
+import UserSettings from "../models/userSettingsModel.js";
+
+const ABOUT_MAX_LENGTH = 160;
 
 const normalizeDisplayName = (displayName) =>
   typeof displayName === "string" ? displayName.trim() : "";
@@ -15,22 +20,77 @@ const getResolvedGooglePhotoUrl = (user) =>
 const getResolvedDisplayPhotoUrl = (user) =>
   getResolvedProfileImage(user) || getResolvedGooglePhotoUrl(user);
 
-const toProfileResponse = (user) => ({
-  id: user._id.toString(),
-  firebaseUid: user.firebaseUid,
-  email: user.email,
-  displayName: user.displayName,
-  photoURL: getResolvedDisplayPhotoUrl(user),
-  profileImage: getResolvedProfileImage(user),
-  googlePhotoURL: getResolvedGooglePhotoUrl(user),
-  bio: user.bio || "",
-  fcmToken: user.fcmToken,
-  provider: user.provider,
-  emailVerified: user.emailVerified,
-  lastLoginAt: user.lastLoginAt,
-  createdAt: user.createdAt,
-  updatedAt: user.updatedAt,
-});
+const getProfilePostsFilter = (user) => {
+  const mongoUserId = user?._id ? user._id.toString() : "";
+  const filters = [];
+
+  if (mongoUserId) {
+    filters.push({ userId: mongoUserId });
+  }
+
+  if (user?.firebaseUid) {
+    filters.push({ firebaseUid: user.firebaseUid });
+  }
+
+  if (user?._id) {
+    filters.push({ author: user._id });
+  }
+
+  return {
+    isActive: true,
+    mediaType: { $in: ["image", "video"] },
+    $or: filters,
+  };
+};
+
+const toProfilePost = (post) => {
+  const mediaType = post.media?.resourceType || post.mediaType || "image";
+  const mediaUrl = post.media?.secureUrl || normalizePhotoUrl(post.mediaUrl);
+  const thumbnailUrl =
+    normalizePhotoUrl(post.media?.thumbnailUrl) ||
+    (mediaType === "video" ? normalizePhotoUrl(post.mediaUrl) : mediaUrl);
+
+  return {
+    id: post._id.toString(),
+    image: thumbnailUrl || mediaUrl,
+    mediaUrl,
+    mediaType,
+    thumbnailUrl,
+  };
+};
+
+const getProfilePayload = async (user) => {
+  const profilePostsFilter = getProfilePostsFilter(user);
+  const [profilePosts, postsCount, friendsCount] = await Promise.all([
+    Post.find(profilePostsFilter).sort({ createdAt: -1 }).lean(),
+    Post.countDocuments(profilePostsFilter),
+    Friendship.countDocuments({
+      $or: [{ userA: user._id }, { userB: user._id }],
+    }),
+  ]);
+
+  return {
+    id: user._id.toString(),
+    firebaseUid: user.firebaseUid,
+    email: user.email,
+    displayName: user.displayName,
+    photoURL: getResolvedDisplayPhotoUrl(user),
+    profileImage: getResolvedProfileImage(user),
+    googlePhotoURL: getResolvedGooglePhotoUrl(user),
+    bio: user.bio || "",
+    fcmToken: user.fcmToken,
+    provider: user.provider,
+    emailVerified: user.emailVerified,
+    lastLoginAt: user.lastLoginAt,
+    profileStats: {
+      posts: postsCount,
+      friends: friendsCount,
+    },
+    profilePosts: profilePosts.map(toProfilePost),
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+};
 
 export const getProfileByFirebaseUid = async (firebaseUid) => {
   const user = await User.findOne({ firebaseUid });
@@ -39,7 +99,7 @@ export const getProfileByFirebaseUid = async (firebaseUid) => {
     return null;
   }
 
-  return toProfileResponse(user);
+  return getProfilePayload(user);
 };
 
 export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
@@ -55,11 +115,19 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
     nextUpdates.displayName = normalizeDisplayName(updates.displayName);
   }
 
-  if (Object.prototype.hasOwnProperty.call(updates, "bio")) {
-    const nextBio = normalizeBio(updates.bio);
+  const hasAboutUpdate =
+    Object.prototype.hasOwnProperty.call(updates, "about") ||
+    Object.prototype.hasOwnProperty.call(updates, "bio");
 
-    if (nextBio.length > 150) {
-      throw new Error("Bio must be 150 characters or fewer.");
+  if (hasAboutUpdate) {
+    const nextBio = normalizeBio(
+      Object.prototype.hasOwnProperty.call(updates, "about")
+        ? updates.about
+        : updates.bio,
+    );
+
+    if (nextBio.length > ABOUT_MAX_LENGTH) {
+      throw new Error(`Bio must be ${ABOUT_MAX_LENGTH} characters or fewer.`);
     }
 
     nextUpdates.bio = nextBio;
@@ -90,5 +158,20 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
     return null;
   }
 
-  return toProfileResponse(user);
+  if (hasAboutUpdate) {
+    await UserSettings.findOneAndUpdate(
+      { userId: user._id },
+      {
+        $setOnInsert: { userId: user._id },
+        $set: { "profile.bio": nextUpdates.bio },
+      },
+      {
+        upsert: true,
+        setDefaultsOnInsert: true,
+        runValidators: true,
+      },
+    );
+  }
+
+  return getProfilePayload(user);
 };
