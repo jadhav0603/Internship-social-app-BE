@@ -1,5 +1,6 @@
 import { ensureDatabaseConnection, isDatabaseReady } from "../config/database.js";
 import User from "../models/userModel.js";
+import UserSettings from "../models/userSettingsModel.js";
 
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
 
@@ -31,6 +32,7 @@ const toUserResponse = (user) => ({
   profileImage: getResolvedProfileImage(user),
   googlePhotoURL: getResolvedGooglePhotoUrl(user),
   bio: user.bio || "",
+  about: user.bio || "",
   fcmToken: user.fcmToken,
   provider: user.provider,
   emailVerified: user.emailVerified,
@@ -65,12 +67,15 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
 
   const existingUser = await User.findOne({ firebaseUid: firebaseUser.uid });
   const requestedDisplayName = normalizeDisplayName(options.displayName);
+  const existingDisplayName = normalizeDisplayName(existingUser?.displayName);
+  const firebaseDisplayName = normalizeDisplayName(getDisplayName(firebaseUser));
   const nextGooglePhotoURL = normalizePhotoUrl(firebaseUser.picture || existingUser?.googlePhotoURL || "");
   const nextProfileImage = normalizePhotoUrl(existingUser?.profileImage || "");
   const update = {
     firebaseUid: firebaseUser.uid,
     email: firebaseUser.email || "",
-    displayName: requestedDisplayName || getDisplayName(firebaseUser),
+    // Keep MongoDB profile edits stable across app reloads unless client sends an explicit new name.
+    displayName: requestedDisplayName || existingDisplayName || firebaseDisplayName,
     googlePhotoURL: nextGooglePhotoURL,
     profileImage: nextProfileImage,
     photoURL: nextProfileImage || nextGooglePhotoURL,
@@ -88,6 +93,17 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
     { $set: update },
     {
       returnDocument: "after",
+      upsert: true,
+      setDefaultsOnInsert: true,
+    },
+  );
+
+  // Ensure settings document always exists for authenticated users.
+  await UserSettings.findOneAndUpdate(
+    { userId: user._id },
+    { $setOnInsert: { userId: user._id } },
+    {
+      new: true,
       upsert: true,
       setDefaultsOnInsert: true,
     },

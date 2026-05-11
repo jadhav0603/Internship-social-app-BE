@@ -1,6 +1,13 @@
-import { createPost, getPostsByFirebaseUid } from "../services/postService.js";
+import {
+  createPost,
+  getPostsByFirebaseUid,
+  getPostsCollection,
+  getFeed,
+  toggleSavePost,
+} from "../services/postService.js";
 
-const getAuthenticatedUid = (req) => req.user?.uid || req.authUser?.uid || "";
+const getAuthenticatedUid = (req) =>
+  req.user?.uid || req.authUser?.uid || "";
 
 export const createAuthenticatedPost = async (req, res) => {
   try {
@@ -20,7 +27,9 @@ export const createAuthenticatedPost = async (req, res) => {
 
 export const getAuthenticatedPosts = async (req, res) => {
   try {
-    const posts = await getPostsByFirebaseUid(getAuthenticatedUid(req));
+    const posts = await getPostsByFirebaseUid(
+      getAuthenticatedUid(req),
+    );
 
     return res.status(200).json({
       success: true,
@@ -82,7 +91,10 @@ export const getFeedPosts = async (req, res) => {
 
 export const toggleSavePostController = async (req, res) => {
   try {
-    const data = await toggleSavePost(getAuthenticatedUid(req), req.params.postId);
+    const data = await toggleSavePost(
+      getAuthenticatedUid(req),
+      req.params?.postId,
+    );
 
     return res.status(200).json({
       success: true,
@@ -91,7 +103,7 @@ export const toggleSavePostController = async (req, res) => {
   } catch (error) {
     return res.status(400).json({
       success: false,
-      message: error.message || "Unable to update saved post state.",
+      message: error.message || "Unable to update saved post.",
     });
   }
 };

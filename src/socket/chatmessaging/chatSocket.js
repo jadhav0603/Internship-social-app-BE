@@ -3,6 +3,7 @@ import env from "../../config/env.js";
 import { ensureDatabaseConnection, isDatabaseReady } from "../../config/database.js";
 import User from "../../models/userModel.js";
 import { verifyFirebaseToken } from "../../config/firebaseAdmin.js";
+import { extractFirebaseToken } from "../../utils/authToken.js";
 import {
   getConversationSummaryForUser,
   markConversationAsDelivered,
@@ -143,15 +144,10 @@ const getSocketToken = (socket) => {
   const authToken = socket.handshake.auth?.token;
 
   if (typeof authToken === "string" && authToken.trim()) {
-    return authToken.trim();
+    return extractFirebaseToken(authToken);
   }
 
-  const authorizationHeader = socket.handshake.headers?.authorization || "";
-  if (authorizationHeader.startsWith("Bearer ")) {
-    return authorizationHeader.slice(7).trim();
-  }
-
-  return "";
+  return extractFirebaseToken(socket.handshake.headers?.authorization || "");
 };
 
 const emitConversationRefresh = async (

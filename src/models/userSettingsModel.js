@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
- 
+
 const sharedAudienceEnum = ["everyone", "followers", "no_one"];
- 
+
 const notificationsSchema = new mongoose.Schema(
   {
     likes: { type: Boolean, default: true },
@@ -12,7 +12,7 @@ const notificationsSchema = new mongoose.Schema(
   },
   { _id: false },
 );
- 
+
 const timeManagementSchema = new mongoose.Schema(
   {
     dailyLimitMinutes: { type: Number, default: 120, min: 1, max: 1440 },
@@ -24,7 +24,7 @@ const timeManagementSchema = new mongoose.Schema(
   },
   { _id: false },
 );
- 
+
 const blockedAccountSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
@@ -36,7 +36,7 @@ const blockedAccountSchema = new mongoose.Schema(
   },
   { _id: true },
 );
- 
+
 const timeUsageSchema = new mongoose.Schema(
   {
     dailySeconds: {
@@ -48,7 +48,7 @@ const timeUsageSchema = new mongoose.Schema(
   },
   { _id: false },
 );
- 
+
 const settingsSchema = new mongoose.Schema(
   {
     userId: {
@@ -106,7 +106,7 @@ const settingsSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
- 
+
 settingsSchema.index(
   { "profile.username": 1 },
   {
@@ -117,9 +117,8 @@ settingsSchema.index(
   },
 );
 settingsSchema.index({ userId: 1, "blockedAccounts.userId": 1 }, { name: "user_blocked_user_idx" });
- 
+
 const UserSettings =
   mongoose.models.UserSettings || mongoose.model("UserSettings", settingsSchema);
- 
+
 export default UserSettings;
- 
