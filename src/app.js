@@ -5,9 +5,9 @@ import apiRouter from "./routes/index.js";
 import postRouter from "./routes/postRoutes.js";
 import uploadRouter from "./routes/uploadRoutes.js";
 import chatRouter from "./routes/chatmessaging/chatRoutes.js";
+import settingsRouter from "./routes/settingsRoutes.js";
 import commentRouter from "./routes/commentRoutes.js";
 import reactionRouter from "./routes/reactionRoutes.js";
-import settingsRouter from "./routes/settingsRoutes.js";
 
 const app = express();
 
@@ -38,9 +38,9 @@ app.use("/api", apiRouter);
 app.use("/api/upload", uploadRouter);
 app.use("/api/posts", postRouter);
 app.use("/api/chat", chatRouter);
+app.use("/api/settings", settingsRouter);
 app.use("/api", commentRouter);
 app.use("/api", reactionRouter);
-app.use("/api/settings", settingsRouter);
 
 app.get("/", (_req, res) => {
   res.json({
