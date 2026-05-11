@@ -411,16 +411,18 @@ export const replyToComment = async ({
   ]);
 
   const normalizedText = validateCommentText(text);
+  const topLevelParentId = parentComment.parentId || parentComment._id;
+
   const reply = await createCommentDocument({
     postId: parentComment.postId,
     userId: currentUser._id,
-    parentId: parentComment._id,
+    parentId: topLevelParentId,
     text: normalizedText,
     mentionedUserIds: mentions.map((user) => user._id),
   });
 
   await Promise.all([
-    Comment.findByIdAndUpdate(parentComment._id, { $inc: { repliesCount: 1 } }),
+    Comment.findByIdAndUpdate(topLevelParentId, { $inc: { repliesCount: 1 } }),
     Post.findByIdAndUpdate(parentComment.postId, { $inc: { commentsCount: 1 } }),
   ]);
 
@@ -428,7 +430,7 @@ export const replyToComment = async ({
 
   emitPostRoomEvent(parentComment.postId, "reply:created", {
     postId: parentComment.postId.toString(),
-    parentId: parentComment._id.toString(),
+    parentId: topLevelParentId.toString(),
     comment: response,
   });
 

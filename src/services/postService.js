@@ -1,5 +1,7 @@
 import Post from "../models/postModel.js";
 import User from "../models/userModel.js";
+import Bookmark from "../models/bookmarkModel.js";
+import Like from "../models/reactionModel.js";
 import env from "../config/env.js";
 
 const MAX_CAPTION_LENGTH = 500;
@@ -301,7 +303,23 @@ export const getPostsByFirebaseUid = async (firebaseUid) => {
 
   const posts = await Post.find({ $or: filters }).sort({ createdAt: -1 });
 
-  return posts.map((post) => toPostResponse(post, author));
+  let bookmarkedPostIds = new Set();
+  let likedPostIds = new Set();
+  if (author?._id) {
+    const postIds = posts.map(p => p._id);
+    const bookmarks = await Bookmark.find({ userId: author._id, postId: { $in: postIds } }).select("postId");
+    bookmarkedPostIds = new Set(bookmarks.map(b => b.postId.toString()));
+
+    const likes = await Like.find({ userId: author._id, targetType: "post", targetId: { $in: postIds } }).select("targetId");
+    likedPostIds = new Set(likes.map(l => l.targetId.toString()));
+  }
+
+  return posts.map((post) => {
+    const response = toPostResponse(post, author);
+    response.isBookmarked = bookmarkedPostIds.has(response.id);
+    response.isLiked = likedPostIds.has(response.id);
+    return response;
+  });
 };
 
 export const createPost = async (firebaseUid, payload = {}) => {
@@ -364,7 +382,7 @@ export const createPost = async (firebaseUid, payload = {}) => {
   return toPostResponse(post, author);
 };
 
-export const getFeed = async ({ cursor, limit = 10 }) => {
+export const getFeed = async ({ cursor, limit = 10, firebaseUid }) => {
   const query = { isActive: true, privacy: "public" };
 
   if (cursor) {
@@ -392,8 +410,55 @@ export const getFeed = async ({ cursor, limit = 10 }) => {
     nextCursor = `${lastPost.createdAt.toISOString()}_${lastPost._id}`;
   }
 
+  let bookmarkedPostIds = new Set();
+  let likedPostIds = new Set();
+  if (firebaseUid) {
+    const user = await User.findOne({ firebaseUid });
+    if (user) {
+      const postIds = results.map(p => p._id);
+      const bookmarks = await Bookmark.find({ userId: user._id, postId: { $in: postIds } }).select("postId");
+      bookmarkedPostIds = new Set(bookmarks.map(b => b.postId.toString()));
+
+      const likes = await Like.find({ userId: user._id, targetType: "post", targetId: { $in: postIds } }).select("targetId");
+      likedPostIds = new Set(likes.map(l => l.targetId.toString()));
+    }
+  }
+
   return {
-    posts: results.map((p) => toPostResponse(p, p.author)),
+    posts: results.map((p) => {
+      const response = toPostResponse(p, p.author);
+      response.isBookmarked = bookmarkedPostIds.has(response.id);
+      response.isLiked = likedPostIds.has(response.id);
+      return response;
+    }),
     nextCursor,
   };
+};
+
+export const toggleSavePost = async (firebaseUid, postId) => {
+  const author = await User.findOne({ firebaseUid });
+  
+  if (!author) {
+    throw new Error("User not found.");
+  }
+
+  const existingBookmark = await Bookmark.findOne({ userId: author._id, postId });
+
+  if (existingBookmark) {
+    await Bookmark.findByIdAndDelete(existingBookmark._id);
+    const post = await Post.findByIdAndUpdate(postId, { $inc: { savesCount: -1 } }, { new: true });
+    return {
+      isBookmarked: false,
+      action: "unsaved",
+      savesCount: post?.savesCount || 0,
+    };
+  } else {
+    await Bookmark.create({ userId: author._id, postId });
+    const post = await Post.findByIdAndUpdate(postId, { $inc: { savesCount: 1 } }, { new: true });
+    return {
+      isBookmarked: true,
+      action: "saved",
+      savesCount: post?.savesCount || 0,
+    };
+  }
 };

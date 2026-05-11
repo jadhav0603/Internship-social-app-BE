@@ -3,6 +3,7 @@ import {
   createAuthenticatedPost,
   getAuthenticatedPosts,
   getFeedPosts,
+  toggleSavePostController,
 } from "../controllers/postsController.js";
 
 import { requireFirebaseAuth } from "../middlewares/authMiddleware.js";
@@ -25,6 +26,12 @@ postRouter.get(
   "/feed",
   requireFirebaseAuth,
   getFeedPosts,
+);
+
+postRouter.post(
+  "/:postId/save",
+  requireFirebaseAuth,
+  toggleSavePostController,
 );
 
 export default postRouter;
