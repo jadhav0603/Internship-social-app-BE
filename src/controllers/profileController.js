@@ -1,10 +1,27 @@
 import {
   getProfileByFirebaseUid,
   getProfileById,
+  getPublicProfiles,
   updateProfileByFirebaseUid,
 } from "../services/profileService.js";
 
 const getAuthenticatedUid = (req) => req.user?.uid || req.authUser?.uid || "";
+
+export const getAllProfiles = async (req, res) => {
+  try {
+    const profiles = await getPublicProfiles(20);
+
+    return res.status(200).json({
+      success: true,
+      data: profiles,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message || "Unable to load profiles.",
+    });
+  }
+};
 
 export const getMyProfile = async (req, res) => {
   try {

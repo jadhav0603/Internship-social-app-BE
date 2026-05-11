@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  getAllProfiles,
   getMyProfile,
   getProfileByIdParam,
   updateMyProfile,
@@ -8,6 +9,7 @@ import { requireFirebaseAuth } from "../middlewares/authMiddleware.js";
 
 const profileRouter = Router();
 
+profileRouter.get("/", requireFirebaseAuth, getAllProfiles);
 profileRouter.get("/me", requireFirebaseAuth, getMyProfile);
 profileRouter.get("/:userId", requireFirebaseAuth, getProfileByIdParam);
 profileRouter.put("/me", requireFirebaseAuth, updateMyProfile);

@@ -12,6 +12,5 @@ router.use("/friends", friendRouter);
 router.use("/profile", profileRouter);
 router.use("/posts", postRouter);
 router.use("/search", searchRouter);
-router.use("/profile", profileRouter);
 
 export default router;
