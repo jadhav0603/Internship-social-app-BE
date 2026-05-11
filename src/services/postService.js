@@ -236,23 +236,23 @@ const normalizePostType = (value = "", media = null) => {
   return postType;
 };
 
-const buildCursorQuery = (cursor) => {
+const buildCursorQuery = (cursor, { fallback = null } = {}) => {
   const normalizedCursor = normalizeText(cursor);
 
   if (!normalizedCursor) {
-    return null;
+    return fallback;
   }
 
   const [cursorTime, cursorId] = normalizedCursor.split("_");
 
   if (!cursorTime || !cursorId) {
-    return null;
+    return fallback;
   }
 
   const createdAt = new Date(cursorTime);
 
   if (Number.isNaN(createdAt.getTime())) {
-    return null;
+    return fallback;
   }
 
   return {
@@ -557,30 +557,6 @@ export const createPost = async (firebaseUid, payload = {}) => {
   return toPostResponse(post, author);
 };
 
-const buildCursorQuery = (cursor) => {
-  if (!cursor) {
-    return {};
-  }
-
-  const [cursorTime, cursorId] = String(cursor).split("_");
-  const cursorDate = new Date(cursorTime);
-  if (Number.isNaN(cursorDate.getTime()) || !cursorId) {
-    return {};
-  }
-export const getFeed = async ({ cursor, limit = 10, firebaseUid }) => {
-  const query = { isActive: true, privacy: "public" };
-
-  return {
-    $or: [
-      { createdAt: { $lt: cursorDate } },
-      {
-        createdAt: cursorDate,
-        _id: { $lt: cursorId },
-      },
-    ],
-  };
-};
-
 const getAuthorIdFromPost = (post) => {
   if (post?.author?._id) {
     return post.author._id.toString();
@@ -721,7 +697,7 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "" }) =>
   while (collectedPosts.length < safeLimit && scanRounds < maxScanRounds) {
     const query = {
       isActive: true,
-      ...buildCursorQuery(scanCursor),
+      ...buildCursorQuery(scanCursor, { fallback: {} }),
     };
 
     const batch = await Post.find(query)
@@ -782,8 +758,8 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "" }) =>
     : `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`;
   let bookmarkedPostIds = new Set();
   let likedPostIds = new Set();
-  if (firebaseUid) {
-    const user = await User.findOne({ firebaseUid });
+  if (viewerFirebaseUid) {
+    const user = await User.findOne({ firebaseUid: viewerFirebaseUid });
     if (user) {
       const postIds = results.map(p => p._id);
       const bookmarks = await Bookmark.find({ userId: user._id, postId: { $in: postIds } }).select("postId");
