@@ -1,6 +1,7 @@
 import {
   createComment,
   deleteComment,
+  getCommentContext,
   listCommentReplies,
   listPostComments,
   pinComment,
@@ -60,6 +61,22 @@ export const listCommentRepliesController = async (req, res) => {
     });
   } catch (error) {
     return sendError(res, error, "Unable to fetch replies.");
+  }
+};
+
+export const getCommentContextController = async (req, res) => {
+  try {
+    const result = await getCommentContext({
+      commentId: req.params.commentId,
+      currentUser: req.currentUser,
+    });
+
+    return sendSuccess(res, {
+      message: "Comment context fetched successfully.",
+      data: result,
+    });
+  } catch (error) {
+    return sendError(res, error, "Unable to fetch comment context.");
   }
 };
 
