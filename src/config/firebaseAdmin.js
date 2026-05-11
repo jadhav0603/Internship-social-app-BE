@@ -61,6 +61,17 @@ export const updateFirebaseUserEmail = async (firebaseUid, email) => {
   });
 };
 
+export const updateFirebaseUserDisplayName = async (firebaseUid, displayName) => {
+  if (!hasFirebaseConfig) {
+    throw new Error("Firebase Admin is not configured on the backend.");
+  }
+
+  initializeFirebaseAdmin();
+  return admin.auth().updateUser(firebaseUid, {
+    displayName,
+  });
+};
+
 export const revokeFirebaseRefreshTokens = async (firebaseUid) => {
   if (!hasFirebaseConfig) {
     throw new Error("Firebase Admin is not configured on the backend.");
@@ -68,4 +79,14 @@ export const revokeFirebaseRefreshTokens = async (firebaseUid) => {
 
   initializeFirebaseAdmin();
   await admin.auth().revokeRefreshTokens(firebaseUid);
+};
+
+export const getFirebaseUserAuthProviders = async (firebaseUid) => {
+  if (!hasFirebaseConfig) {
+    throw new Error("Firebase Admin is not configured on the backend.");
+  }
+
+  initializeFirebaseAdmin();
+  const userRecord = await admin.auth().getUser(firebaseUid);
+  return (userRecord.providerData || []).map((entry) => entry.providerId).filter(Boolean);
 };

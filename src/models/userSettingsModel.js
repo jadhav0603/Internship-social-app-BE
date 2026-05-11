@@ -27,6 +27,10 @@ const timeManagementSchema = new mongoose.Schema(
 
 const blockedAccountSchema = new mongoose.Schema(
   {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    firebaseUid: { type: String, trim: true, default: "" },
+    displayName: { type: String, trim: true, default: "" },
+    email: { type: String, trim: true, lowercase: true, default: "" },
     username: { type: String, required: true, trim: true },
     blockedAt: { type: Date, default: Date.now },
   },
@@ -112,6 +116,7 @@ settingsSchema.index(
     },
   },
 );
+settingsSchema.index({ userId: 1, "blockedAccounts.userId": 1 }, { name: "user_blocked_user_idx" });
 
 const UserSettings =
   mongoose.models.UserSettings || mongoose.model("UserSettings", settingsSchema);

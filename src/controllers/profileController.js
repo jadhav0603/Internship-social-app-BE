@@ -1,6 +1,7 @@
 import {
   getProfileByFirebaseUid,
   getProfileByIdentifier,
+  getProfileById,
   updateProfileByFirebaseUid,
 } from "../services/profileService.js";
 
@@ -9,6 +10,29 @@ const getAuthenticatedUid = (req) => req.user?.uid || req.authUser?.uid || "";
 export const getMyProfile = async (req, res) => {
   try {
     const profile = await getProfileByFirebaseUid(getAuthenticatedUid(req));
+
+    if (!profile) {
+      return res.status(404).json({
+        success: false,
+        message: "Profile not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: profile,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message || "Unable to load profile.",
+    });
+  }
+};
+
+export const getProfileByIdParam = async (req, res) => {
+  try {
+    const profile = await getProfileById(req.params?.userId || "");
 
     if (!profile) {
       return res.status(404).json({

@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   createAuthenticatedPost,
   getAuthenticatedPosts,
+  getFilteredPosts,
   getFeedPosts,
   toggleSavePostController,
 } from "../controllers/postsController.js";
@@ -9,6 +10,12 @@ import {
 import { requireFirebaseAuth } from "../middlewares/authMiddleware.js";
 
 const postRouter = Router();
+
+postRouter.get(
+  "/",
+  requireFirebaseAuth,
+  getFilteredPosts,
+);
 
 postRouter.get(
   "/me",
