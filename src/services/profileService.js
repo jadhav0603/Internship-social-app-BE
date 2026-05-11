@@ -1,4 +1,5 @@
 import Friendship from "../models/friendshipModel.js";
+import mongoose from "mongoose";
 import Post from "../models/postModel.js";
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
@@ -94,6 +95,28 @@ const getProfilePayload = async (user) => {
 
 export const getProfileByFirebaseUid = async (firebaseUid) => {
   const user = await User.findOne({ firebaseUid });
+
+  if (!user) {
+    return null;
+  }
+
+  return getProfilePayload(user);
+};
+
+export const getProfileByIdentifier = async (identifier) => {
+  const normalizedIdentifier = typeof identifier === "string" ? identifier.trim() : "";
+
+  if (!normalizedIdentifier) {
+    return null;
+  }
+
+  const orFilters = [{ firebaseUid: normalizedIdentifier }];
+
+  if (mongoose.isValidObjectId(normalizedIdentifier)) {
+    orFilters.push({ _id: normalizedIdentifier });
+  }
+
+  const user = await User.findOne({ $or: orFilters });
 
   if (!user) {
     return null;
