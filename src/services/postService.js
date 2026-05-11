@@ -236,23 +236,23 @@ const normalizePostType = (value = "", media = null) => {
   return postType;
 };
 
-const buildCursorQuery = (cursor) => {
+const buildCursorQuery = (cursor, { fallback = null } = {}) => {
   const normalizedCursor = normalizeText(cursor);
 
   if (!normalizedCursor) {
-    return null;
+    return fallback;
   }
 
   const [cursorTime, cursorId] = normalizedCursor.split("_");
 
   if (!cursorTime || !cursorId) {
-    return null;
+    return fallback;
   }
 
   const createdAt = new Date(cursorTime);
 
   if (Number.isNaN(createdAt.getTime())) {
-    return null;
+    return fallback;
   }
 
   return {
@@ -697,7 +697,7 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "" }) =>
   while (collectedPosts.length < safeLimit && scanRounds < maxScanRounds) {
     const query = {
       isActive: true,
-      ...(buildCursorQuery(scanCursor) || {}),
+      ...buildCursorQuery(scanCursor, { fallback: {} }),
     };
 
     const batch = await Post.find(query)
