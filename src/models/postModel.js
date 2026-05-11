@@ -125,7 +125,6 @@ const postSchema = new mongoose.Schema(
       enum: POST_TYPES,
       required: true,
       index: true,
-      default: "text",
     },
     hashtags: {
       type: [String],
