@@ -222,14 +222,3 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
 
   return getProfilePayload(user);
 };
-export const getPublicProfiles = async (limit = 20) => {
-  const users = await User.find().limit(limit).sort({ lastLoginAt: -1 }).lean();
-
-  return users.map((user) => ({
-    id: user._id.toString(),
-    username: user.displayName || "User",
-    displayName: user.displayName || "User",
-    avatarUrl: getResolvedDisplayPhotoUrl(user),
-    isVerified: false,
-  }));
-};

@@ -3,6 +3,7 @@ import {
   getIncomingFriendRequests,
   getOutgoingFriendRequests,
   getSuggestedUsers,
+  getUserDirectory,
   respondToFriendRequest,
   searchUsers,
   sendFriendRequest,
@@ -85,6 +86,23 @@ export const listOutgoingFriendRequests = async (req, res) => {
 export const listFriends = async (req, res) => {
   try {
     const result = await getFriendList(req.authUser.uid, req.query?.page, req.query?.limit);
+    return res.status(result.statusCode).json({
+      success: true,
+      message: result.message,
+      data: result.data,
+    });
+  } catch (error) {
+    const failure = serviceErrorToResponse(error);
+    return res.status(failure.statusCode).json({
+      success: false,
+      message: failure.message,
+    });
+  }
+};
+
+export const listUserDirectory = async (req, res) => {
+  try {
+    const result = await getUserDirectory(req.authUser.uid, req.query?.page, req.query?.limit);
     return res.status(result.statusCode).json({
       success: true,
       message: result.message,

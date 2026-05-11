@@ -176,9 +176,12 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
     {
       $project: {
         _id: 1,
+        firebaseUid: 1,
         displayName: 1,
         bio: 1,
         photoURL: 1,
+        profileImage: 1,
+        googlePhotoURL: 1,
       },
     },
   ];
@@ -343,9 +346,11 @@ const buildTagSearchPipeline = ({ keyword, limit }) => {
 
 const mapUserSearchResult = (user) => ({
   _id: user._id.toString(),
+  id: user._id.toString(),
+  firebaseUid: user.firebaseUid || "",
   displayName: user.displayName || "",
   bio: user.bio || "",
-  photoURL: user.photoURL || "",
+  photoURL: user.profileImage || user.photoURL || user.googlePhotoURL || "",
 });
 
 const mapPostSearchResult = (post) => ({
@@ -406,12 +411,6 @@ const buildPlaceResults = (posts) => {
 };
 
 const runUserSearch = async (keyword, page, limit) => {
-  console.log("[search][users] Running user search.", {
-    keyword,
-    page,
-    limit,
-    fields: ["displayName", "bio", "email"],
-  });
   const records = await User.aggregate(buildUserSearchPipeline({ keyword, page, limit }));
   const hasMore = records.length > limit;
 
@@ -422,12 +421,6 @@ const runUserSearch = async (keyword, page, limit) => {
 };
 
 const runPostSearch = async (keyword, page, limit) => {
-  console.log("[search][posts] Running post search.", {
-    keyword,
-    page,
-    limit,
-    fields: ["caption", "location", "hashtags"],
-  });
   const records = await Post.aggregate(buildPostSearchPipeline({ keyword, page, limit }));
   const limitedRecords = records.slice(0, limit).map(mapPostSearchResult);
   const hasMore = records.length > limit;
@@ -439,11 +432,6 @@ const runPostSearch = async (keyword, page, limit) => {
 };
 
 const runTagSearch = async (keyword, limit) => {
-  console.log("[search][tags] Running tag search.", {
-    keyword,
-    limit,
-    field: "hashtags",
-  });
   const records = await Post.aggregate(buildTagSearchPipeline({ keyword, limit }));
 
   return records.map(mapTagSearchResult);
@@ -476,26 +464,12 @@ const incrementTrendingKeyword = async (keyword, normalizedKeyword) => {
 const trackConfirmedSearch = async (keyword) => {
   const normalizedKeyword = toKeywordKey(keyword);
   await incrementTrendingKeyword(keyword, normalizedKeyword);
-  console.log("[search] Trending update saved for confirmed search.", {
-    keyword,
-    normalizedKeyword,
-  });
 };
 
 export const searchContent = async (params = {}, authFirebaseUid = "") => {
   await ensureDatabaseConnection();
   const { keyword, page, limit, persistRecent } = resolveSearchOptions(params);
-  const patterns = buildTokenPatterns(keyword);
-
-  console.log("[search] Executing search.", {
-    keyword,
-    normalizedKeyword: toKeywordKey(keyword),
-    page,
-    limit,
-    confirmedSearch: persistRecent,
-    isAuthenticated: Boolean(authFirebaseUid),
-    tokens: patterns.tokens,
-  });
+  void authFirebaseUid;
 
   const [usersResult, postsResult, tagsResult] = await Promise.all([
     runUserSearch(keyword, page, limit),
@@ -511,7 +485,7 @@ export const searchContent = async (params = {}, authFirebaseUid = "") => {
     }
   }
 
-  const response = {
+  return {
     success: true,
     query: keyword,
     data: {
@@ -522,31 +496,15 @@ export const searchContent = async (params = {}, authFirebaseUid = "") => {
     },
     pagination: buildPagination(page, limit, usersResult.hasMore || postsResult.hasMore),
   };
-
-  console.log("[search] Search response summary.", {
-    keyword,
-    response,
-    usersCount: response.data.users.length,
-    postsCount: response.data.posts.length,
-    hashtagsCount: response.data.hashtags.length,
-    placesCount: response.data.places.length,
-    hasMore: response.pagination.hasMore,
-  });
-
-  return response;
 };
 
 export const getRecentSearches = async (firebaseUid) => {
-  console.log("[search] Recent searches are stored locally on device only.", {
-    firebaseUid: Boolean(firebaseUid),
-  });
+  void firebaseUid;
   return [];
 };
 
 export const clearRecentSearches = async (firebaseUid) => {
-  console.log("[search] Clear recent search request ignored on backend because recents are local only.", {
-    firebaseUid: Boolean(firebaseUid),
-  });
+  void firebaseUid;
 
   return {
     deletedCount: 0,
@@ -566,11 +524,6 @@ export const getTrendingSearches = async (params = {}) => {
       count: 1,
     })
     .lean();
-
-  console.log("[search] Loaded trending searches.", {
-    count: records.length,
-    limit,
-  });
 
   return records.map((record) => ({
     keyword: record.keyword,

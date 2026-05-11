@@ -91,19 +91,19 @@ export const getFeedPosts = async (req, res) => {
 
 export const toggleSavePostController = async (req, res) => {
   try {
-    const result = await toggleSavePost(
+    const data = await toggleSavePost(
       getAuthenticatedUid(req),
-      req.params.postId,
+      req.params?.postId,
     );
 
     return res.status(200).json({
       success: true,
-      data: result,
+      data,
     });
   } catch (error) {
     return res.status(400).json({
       success: false,
-      message: error.message || "Unable to toggle post save.",
+      message: error.message || "Unable to update saved post.",
     });
   }
 };
