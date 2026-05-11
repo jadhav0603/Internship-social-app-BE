@@ -118,6 +118,14 @@ export const getProfileByIdentifier = async (identifier) => {
   }
 
   const user = await User.findOne({ $or: orFilters });
+
+  if (!user) {
+    return null;
+  }
+
+  return getProfilePayload(user);
+};
+
 export const getProfileById = async (userId) => {
   const normalizedUserId = typeof userId === "string" ? userId.trim() : "";
 
