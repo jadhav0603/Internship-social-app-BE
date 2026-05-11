@@ -57,6 +57,7 @@ export const updateMyProfile = async (req, res) => {
     const profile = await updateProfileByFirebaseUid(getAuthenticatedUid(req), {
       displayName: req.body?.displayName,
       bio: req.body?.bio,
+      about: req.body?.about,
       profileImage: req.body?.profileImage,
       photoURL: req.body?.photoURL,
     });
