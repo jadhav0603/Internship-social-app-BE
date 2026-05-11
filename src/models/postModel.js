@@ -83,6 +83,16 @@ const textPostStyleSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    fontStyle: {
+      type: String,
+      enum: ["normal", "italic"],
+      default: "",
+    },
+    fontWeight: {
+      type: String,
+      enum: ["400", "500", "600", "700"],
+      default: "",
+    },
   },
   {
     _id: false,
@@ -125,7 +135,6 @@ const postSchema = new mongoose.Schema(
       enum: POST_TYPES,
       required: true,
       index: true,
-      default: "text",
     },
     hashtags: {
       type: [String],
@@ -138,12 +147,7 @@ const postSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
-    mediaType: {
-      type: String,
-      enum: POST_TYPES,
-      required: true,
-      index: true,
-    },
+  
     privacy: {
       type: String,
       enum: ["public", "friends", "private"],

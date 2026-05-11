@@ -1,21 +1,31 @@
+import mongoose from "mongoose";
 import Post from "../models/postModel.js";
+import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
+import UserSettings from "../models/userSettingsModel.js";
 import Bookmark from "../models/bookmarkModel.js";
 import Like from "../models/reactionModel.js";
 import env from "../config/env.js";
 
 const MAX_CAPTION_LENGTH = 500;
 const MAX_LOCATION_LENGTH = 120;
+const DEFAULT_RESULTS_LIMIT = 10;
+const MAX_RESULTS_LIMIT = 25;
 const SUPPORTED_RESOURCE_TYPES = new Set(["image", "video"]);
 const SUPPORTED_POST_TYPES = new Set(["text", "image", "video"]);
 const SUPPORTED_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
 const DEFAULT_TEXT_POST_STYLE = {
   backgroundColor: "#2F3642",
   textColor: "#F8FAFC",
+  fontStyle: "normal",
+  fontWeight: "400",
 };
 const HEX_COLOR_PATTERN = /^#([0-9a-f]{6})$/i;
+const SUPPORTED_TEXT_FONT_STYLES = new Set(["normal", "italic"]);
+const SUPPORTED_TEXT_FONT_WEIGHTS = new Set(["400", "500", "600", "700"]);
 
 const normalizeText = (value = "") => String(value).trim();
+const escapeRegex = (value = "") => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const normalizeHashtag = (value = "") => {
   const normalizedValue = normalizeText(value).replace(/^#+/, "").toLowerCase();
 
@@ -24,6 +34,16 @@ const normalizeHashtag = (value = "") => {
   }
 
   return `#${normalizedValue.replace(/[^a-z0-9_]+/g, "")}`;
+};
+
+const parsePositiveInteger = (value, fallback) => {
+  const parsedValue = Number.parseInt(value, 10);
+
+  if (!Number.isFinite(parsedValue) || parsedValue < 1) {
+    return fallback;
+  }
+
+  return parsedValue;
 };
 
 const extractHashtagsFromCaption = (caption = "") =>
@@ -113,6 +133,17 @@ const normalizeTextPostStyle = (textStyle = null) => {
     return DEFAULT_TEXT_POST_STYLE;
   }
 
+  const fontStyle = normalizeText(textStyle.fontStyle) || DEFAULT_TEXT_POST_STYLE.fontStyle;
+  const fontWeight = normalizeText(textStyle.fontWeight) || DEFAULT_TEXT_POST_STYLE.fontWeight;
+
+  if (!SUPPORTED_TEXT_FONT_STYLES.has(fontStyle)) {
+    throw new Error("Text post font style must be normal or italic.");
+  }
+
+  if (!SUPPORTED_TEXT_FONT_WEIGHTS.has(fontWeight)) {
+    throw new Error("Text post font weight must be 400, 500, 600, or 700.");
+  }
+
   return {
     backgroundColor: normalizeHexColor(
       textStyle.backgroundColor,
@@ -122,6 +153,8 @@ const normalizeTextPostStyle = (textStyle = null) => {
       textStyle.textColor,
       DEFAULT_TEXT_POST_STYLE.textColor,
     ),
+    fontStyle,
+    fontWeight,
   };
 };
 
@@ -203,6 +236,142 @@ const normalizePostType = (value = "", media = null) => {
   return postType;
 };
 
+const buildCursorQuery = (cursor) => {
+  const normalizedCursor = normalizeText(cursor);
+
+  if (!normalizedCursor) {
+    return null;
+  }
+
+  const [cursorTime, cursorId] = normalizedCursor.split("_");
+
+  if (!cursorTime || !cursorId) {
+    return null;
+  }
+
+  const createdAt = new Date(cursorTime);
+
+  if (Number.isNaN(createdAt.getTime())) {
+    return null;
+  }
+
+  return {
+    $or: [
+      { createdAt: { $lt: createdAt } },
+      {
+        createdAt,
+        _id: { $lt: cursorId },
+      },
+    ],
+  };
+};
+
+const buildNextCursor = (posts, hasMore) => {
+  if (!hasMore || posts.length === 0) {
+    return null;
+  }
+
+  const lastPost = posts[posts.length - 1];
+  return `${lastPost.createdAt.toISOString()}_${lastPost._id}`;
+};
+
+const buildPostListingQuery = async ({ authorId, location, tag }) => {
+  const query = {
+    isActive: true,
+  };
+  const normalizedAuthorId = normalizeText(authorId);
+  const normalizedLocation = normalizeText(location);
+  const normalizedTag = normalizeHashtag(tag);
+
+  if (normalizedAuthorId) {
+    const authorFilters = [{ userId: normalizedAuthorId }, { firebaseUid: normalizedAuthorId }];
+
+    if (mongoose.Types.ObjectId.isValid(normalizedAuthorId)) {
+      authorFilters.push({ author: normalizedAuthorId });
+
+      const author = await User.findById(normalizedAuthorId).select({ firebaseUid: 1 }).lean();
+
+      if (author?.firebaseUid) {
+        authorFilters.push({ firebaseUid: author.firebaseUid });
+      }
+    }
+
+    query.$or = authorFilters;
+  }
+
+  if (normalizedTag) {
+    query.hashtags = normalizedTag;
+  }
+
+  if (normalizedLocation) {
+    query.location = new RegExp(`^${escapeRegex(normalizedLocation)}$`, "i");
+  }
+
+  return query;
+};
+
+const getSelectedPostForListing = async (postId, query) => {
+  const normalizedPostId = normalizeText(postId);
+
+  if (!normalizedPostId || !mongoose.Types.ObjectId.isValid(normalizedPostId)) {
+    return null;
+  }
+
+  return Post.findOne({
+    ...query,
+    _id: normalizedPostId,
+  }).populate("author");
+};
+
+const getPostListingPage = async ({
+  cursor,
+  limit,
+  postId,
+  query,
+}) => {
+  const cursorQuery = buildCursorQuery(cursor);
+  const baseQuery = cursorQuery
+    ? {
+        $and: [query, cursorQuery],
+      }
+    : query;
+
+  if (cursorQuery) {
+    const records = await Post.find(baseQuery)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(limit + 1)
+      .populate("author");
+    const hasMore = records.length > limit;
+    const results = hasMore ? records.slice(0, limit) : records;
+
+    return {
+      posts: results,
+      nextCursor: buildNextCursor(results, hasMore),
+    };
+  }
+
+  const selectedPost = await getSelectedPostForListing(postId, query);
+  const remainingLimit = selectedPost ? Math.max(limit - 1, 0) : limit;
+  const listingQuery = selectedPost
+    ? {
+        ...query,
+        _id: { $ne: selectedPost._id },
+      }
+    : query;
+  const records = await Post.find(listingQuery)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(remainingLimit + 1)
+    .populate("author");
+  const hasMore = records.length > remainingLimit;
+  const nextRecords = hasMore ? records.slice(0, remainingLimit) : records;
+  const results = selectedPost ? [selectedPost, ...nextRecords] : nextRecords;
+
+  return {
+    posts: results,
+    nextCursor: buildNextCursor(nextRecords, hasMore),
+  };
+};
+
 const toPostResponse = (post, user) => {
   const hasMediaObject = Boolean(post.media?.resourceType && post.media?.secureUrl);
   const postType = inferStoredPostType(post);
@@ -253,6 +422,12 @@ const toPostResponse = (post, user) => {
               post.textStyle?.textColor,
               DEFAULT_TEXT_POST_STYLE.textColor,
             ),
+            fontStyle: SUPPORTED_TEXT_FONT_STYLES.has(post.textStyle?.fontStyle)
+              ? post.textStyle.fontStyle
+              : DEFAULT_TEXT_POST_STYLE.fontStyle,
+            fontWeight: SUPPORTED_TEXT_FONT_WEIGHTS.has(post.textStyle?.fontWeight)
+              ? post.textStyle.fontWeight
+              : DEFAULT_TEXT_POST_STYLE.fontWeight,
           }
         : undefined,
     media:
@@ -366,8 +541,8 @@ export const createPost = async (firebaseUid, payload = {}) => {
     location,
     postType,
     hashtags,
-    mediaUrl: normalizedMediaUrl,
-    mediaType: normalizedMediaType || undefined,
+    mediaUrl: media?.secureUrl || "",
+    mediaType: media?.resourceType || undefined,
     privacy,
     media: media || undefined,
     textStyle: textStyle || undefined,
@@ -382,34 +557,229 @@ export const createPost = async (firebaseUid, payload = {}) => {
   return toPostResponse(post, author);
 };
 
+const buildCursorQuery = (cursor) => {
+  if (!cursor) {
+    return {};
+  }
+
+  const [cursorTime, cursorId] = String(cursor).split("_");
+  const cursorDate = new Date(cursorTime);
+  if (Number.isNaN(cursorDate.getTime()) || !cursorId) {
+    return {};
+  }
 export const getFeed = async ({ cursor, limit = 10, firebaseUid }) => {
   const query = { isActive: true, privacy: "public" };
 
-  if (cursor) {
-    const [cursorTime, cursorId] = cursor.split("_");
-    query.$or = [
-      { createdAt: { $lt: new Date(cursorTime) } },
+  return {
+    $or: [
+      { createdAt: { $lt: cursorDate } },
       {
-        createdAt: new Date(cursorTime),
+        createdAt: cursorDate,
         _id: { $lt: cursorId },
       },
-    ];
+    ],
+  };
+};
+
+const getAuthorIdFromPost = (post) => {
+  if (post?.author?._id) {
+    return post.author._id.toString();
   }
 
-  const posts = await Post.find(query)
-    .sort({ createdAt: -1, _id: -1 })
-    .limit(limit + 1)
-    .populate("author");
-
-  const hasMore = posts.length > limit;
-  const results = hasMore ? posts.slice(0, limit) : posts;
-
-  let nextCursor = null;
-  if (hasMore) {
-    const lastPost = results[results.length - 1];
-    nextCursor = `${lastPost.createdAt.toISOString()}_${lastPost._id}`;
+  const rawUserId = String(post?.userId || "").trim();
+  if (/^[a-f\d]{24}$/i.test(rawUserId)) {
+    return rawUserId;
   }
 
+  return "";
+};
+
+const getFriendIdSet = async (viewerUserId) => {
+  const friendships = await Friendship.find({
+    $or: [{ userA: viewerUserId }, { userB: viewerUserId }],
+  }).select("userA userB");
+
+  const friendIds = new Set();
+  friendships.forEach((row) => {
+    const friendId = row.userA.equals(viewerUserId) ? row.userB.toString() : row.userA.toString();
+    friendIds.add(friendId);
+  });
+
+  return friendIds;
+};
+
+const buildVisibilityMap = (settingsRows = []) => {
+  const visibilityByUserId = new Map();
+  settingsRows.forEach((settingsRow) => {
+    if (!settingsRow?.userId) {
+      return;
+    }
+
+    const visibility = settingsRow?.privacy?.accountVisibility === "private" ? "private" : "public";
+    visibilityByUserId.set(settingsRow.userId.toString(), visibility);
+  });
+
+  return visibilityByUserId;
+};
+
+const canViewerSeePost = ({
+  post,
+  viewerUserId,
+  friendIdSet,
+  blockedUserIdSet,
+  blockedByUserIdSet,
+  visibilityByUserId,
+}) => {
+  const authorId = getAuthorIdFromPost(post);
+  const isOwner = Boolean(viewerUserId && authorId && viewerUserId === authorId);
+  if (isOwner) {
+    return true;
+  }
+
+  if (authorId && (blockedUserIdSet.has(authorId) || blockedByUserIdSet.has(authorId))) {
+    return false;
+  }
+
+  const accountVisibility = authorId ? visibilityByUserId.get(authorId) || "public" : "public";
+  const isFriend = authorId ? friendIdSet.has(authorId) : false;
+
+  if (accountVisibility === "private" && !isFriend) {
+    return false;
+  }
+
+  if (post.privacy === "private") {
+    return false;
+  }
+
+  if (post.privacy === "friends") {
+    return isFriend;
+  }
+
+  return true;
+};
+
+const getViewerContext = async (viewerFirebaseUid) => {
+  if (!viewerFirebaseUid) {
+    return {
+      viewerUserId: "",
+      friendIdSet: new Set(),
+      blockedUserIdSet: new Set(),
+      blockedByUserIdSet: new Set(),
+    };
+  }
+
+  const viewer = await User.findOne({ firebaseUid: viewerFirebaseUid }).select("_id firebaseUid");
+  if (!viewer?._id) {
+    return {
+      viewerUserId: "",
+      friendIdSet: new Set(),
+      blockedUserIdSet: new Set(),
+      blockedByUserIdSet: new Set(),
+    };
+  }
+
+  const [friendIdSet, viewerSettings, blockedBySettingsRows] = await Promise.all([
+    getFriendIdSet(viewer._id),
+    UserSettings.findOne({ userId: viewer._id }).select("blockedAccounts"),
+    UserSettings.find({
+      $or: [{ "blockedAccounts.userId": viewer._id }, { "blockedAccounts.firebaseUid": viewer.firebaseUid }],
+    }).select("userId"),
+  ]);
+
+  const blockedUserIdSet = new Set(
+    (viewerSettings?.blockedAccounts || [])
+      .map((entry) => entry?.userId?.toString())
+      .filter(Boolean),
+  );
+
+  const blockedByUserIdSet = new Set(
+    blockedBySettingsRows
+      .map((entry) => entry?.userId?.toString())
+      .filter((entry) => entry && entry !== viewer._id.toString()),
+  );
+
+  return {
+    viewerUserId: viewer._id.toString(),
+    friendIdSet,
+    blockedUserIdSet,
+    blockedByUserIdSet,
+  };
+};
+
+export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "" }) => {
+  const safeLimitRaw = Number(limit);
+  const safeLimit = Number.isFinite(safeLimitRaw) ? Math.min(Math.max(Math.floor(safeLimitRaw), 1), 25) : 10;
+  const pageChunkSize = Math.max(safeLimit * 4, 40);
+  const maxScanRounds = 8;
+  const viewerContext = await getViewerContext(viewerFirebaseUid);
+
+  let scanCursor = cursor || null;
+  let scanRounds = 0;
+  const collectedPosts = [];
+  let exhausted = false;
+
+  while (collectedPosts.length < safeLimit && scanRounds < maxScanRounds) {
+    const query = {
+      isActive: true,
+      ...buildCursorQuery(scanCursor),
+    };
+
+    const batch = await Post.find(query)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(pageChunkSize)
+      .populate("author");
+
+    if (batch.length === 0) {
+      exhausted = true;
+      break;
+    }
+
+    const authorIds = Array.from(
+      new Set(
+        batch
+          .map((entry) => getAuthorIdFromPost(entry))
+          .filter((entry) => /^[a-f\d]{24}$/i.test(entry)),
+      ),
+    );
+    const authorObjectIds = authorIds.map((entry) => entry);
+    const settingsRows = authorObjectIds.length
+      ? await UserSettings.find({ userId: { $in: authorObjectIds } }).select("userId privacy.accountVisibility")
+      : [];
+    const visibilityByUserId = buildVisibilityMap(settingsRows);
+
+    batch.forEach((post) => {
+      if (collectedPosts.length >= safeLimit) {
+        return;
+      }
+
+      if (
+        canViewerSeePost({
+          post,
+          viewerUserId: viewerContext.viewerUserId,
+          friendIdSet: viewerContext.friendIdSet,
+          blockedUserIdSet: viewerContext.blockedUserIdSet,
+          blockedByUserIdSet: viewerContext.blockedByUserIdSet,
+          visibilityByUserId,
+        })
+      ) {
+        collectedPosts.push(post);
+      }
+    });
+
+    const lastScannedPost = batch[batch.length - 1];
+    scanCursor = `${lastScannedPost.createdAt.toISOString()}_${lastScannedPost._id}`;
+    scanRounds += 1;
+
+    if (batch.length < pageChunkSize) {
+      exhausted = true;
+      break;
+    }
+  }
+
+  const results = collectedPosts.slice(0, safeLimit);
+  const nextCursor = exhausted || results.length === 0
+    ? null
+    : `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`;
   let bookmarkedPostIds = new Set();
   let likedPostIds = new Set();
   if (firebaseUid) {
@@ -461,4 +831,31 @@ export const toggleSavePost = async (firebaseUid, postId) => {
       savesCount: post?.savesCount || 0,
     };
   }
+};
+
+export const getPostsCollection = async ({
+  authorId = "",
+  cursor = null,
+  limit = DEFAULT_RESULTS_LIMIT,
+  location = "",
+  postId = "",
+  tag = "",
+} = {}) => {
+  const resolvedLimit = Math.min(parsePositiveInteger(limit, DEFAULT_RESULTS_LIMIT), MAX_RESULTS_LIMIT);
+  const query = await buildPostListingQuery({
+    authorId,
+    location,
+    tag,
+  });
+  const result = await getPostListingPage({
+    cursor,
+    limit: resolvedLimit,
+    postId,
+    query,
+  });
+
+  return {
+    posts: result.posts.map((post) => toPostResponse(post, post.author)),
+    nextCursor: result.nextCursor,
+  };
 };

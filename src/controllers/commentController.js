@@ -1,7 +1,7 @@
 import {
   createComment,
   deleteComment,
-  hideComment,
+  getCommentContext,
   listCommentReplies,
   listPostComments,
   pinComment,
@@ -61,6 +61,22 @@ export const listCommentRepliesController = async (req, res) => {
     });
   } catch (error) {
     return sendError(res, error, "Unable to fetch replies.");
+  }
+};
+
+export const getCommentContextController = async (req, res) => {
+  try {
+    const result = await getCommentContext({
+      commentId: req.params.commentId,
+      currentUser: req.currentUser,
+    });
+
+    return sendSuccess(res, {
+      message: "Comment context fetched successfully.",
+      data: result,
+    });
+  } catch (error) {
+    return sendError(res, error, "Unable to fetch comment context.");
   }
 };
 
@@ -151,20 +167,3 @@ export const pinCommentController = async (req, res) => {
   }
 };
 
-export const hideCommentController = async (req, res) => {
-  try {
-    const comment = await hideComment({
-      commentId: req.params.commentId,
-      currentUser: req.currentUser,
-      isHidden: req.validated?.isHidden ?? req.body?.isHidden,
-      reason: req.validated?.reason ?? req.body?.reason,
-    });
-
-    return sendSuccess(res, {
-      message: "Comment visibility updated successfully.",
-      data: { comment },
-    });
-  } catch (error) {
-    return sendError(res, error, "Unable to update comment visibility.");
-  }
-};

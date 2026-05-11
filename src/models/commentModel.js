@@ -51,7 +51,7 @@ const commentSchema = new mongoose.Schema(
     ],
     text: {
       type: String,
-      required: true,
+      required: function() { return !this.isDeleted; },
       trim: true,
       maxlength: 1000,
     },
@@ -97,25 +97,6 @@ const commentSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
       index: true,
-    },
-    isHidden: {
-      type: Boolean,
-      default: false,
-    },
-    hiddenAt: {
-      type: Date,
-      default: null,
-    },
-    hiddenBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      default: null,
-    },
-    hiddenReason: {
-      type: String,
-      trim: true,
-      default: "",
-      maxlength: 240,
     },
     reports: {
       type: [commentReportSchema],

@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import Post from "../models/postModel.js";
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
+import { updateFirebaseUserDisplayName } from "../config/firebaseAdmin.js";
 
 const ABOUT_MAX_LENGTH = 160;
 
@@ -109,6 +110,28 @@ export const getProfileById = async (userId) => {
   }
 
   const user = await User.findById(userId);
+export const getProfileByIdentifier = async (identifier) => {
+  const normalizedIdentifier = typeof identifier === "string" ? identifier.trim() : "";
+
+  if (!normalizedIdentifier) {
+    return null;
+  }
+
+  const orFilters = [{ firebaseUid: normalizedIdentifier }];
+
+  if (mongoose.isValidObjectId(normalizedIdentifier)) {
+    orFilters.push({ _id: normalizedIdentifier });
+  }
+
+  const user = await User.findOne({ $or: orFilters });
+export const getProfileById = async (userId) => {
+  const normalizedUserId = typeof userId === "string" ? userId.trim() : "";
+
+  if (!normalizedUserId) {
+    return null;
+  }
+
+  const user = await User.findById(normalizedUserId);
 
   if (!user) {
     return null;
@@ -125,9 +148,12 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
   }
 
   const nextUpdates = {};
+  let hasDisplayNameChange = false;
 
   if (Object.prototype.hasOwnProperty.call(updates, "displayName")) {
     nextUpdates.displayName = normalizeDisplayName(updates.displayName);
+    hasDisplayNameChange =
+      Boolean(nextUpdates.displayName) && nextUpdates.displayName !== normalizeDisplayName(currentUser.displayName);
   }
 
   const hasAboutUpdate =
@@ -158,6 +184,10 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
 
     nextUpdates.profileImage = nextProfileImage;
     nextUpdates.photoURL = nextProfileImage || nextGooglePhotoURL;
+  }
+
+  if (hasDisplayNameChange) {
+    await updateFirebaseUserDisplayName(firebaseUid, nextUpdates.displayName);
   }
 
   const user = await User.findOneAndUpdate(
