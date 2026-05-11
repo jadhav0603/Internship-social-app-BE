@@ -102,6 +102,22 @@ export const getProfileByFirebaseUid = async (firebaseUid) => {
   return getProfilePayload(user);
 };
 
+export const getProfileById = async (userId) => {
+  const normalizedUserId = typeof userId === "string" ? userId.trim() : "";
+
+  if (!normalizedUserId) {
+    return null;
+  }
+
+  const user = await User.findById(normalizedUserId);
+
+  if (!user) {
+    return null;
+  }
+
+  return getProfilePayload(user);
+};
+
 export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
   const currentUser = await User.findOne({ firebaseUid });
 

@@ -138,12 +138,6 @@ const postSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
-    mediaType: {
-      type: String,
-      enum: POST_TYPES,
-      required: true,
-      index: true,
-    },
     privacy: {
       type: String,
       enum: ["public", "friends", "private"],
