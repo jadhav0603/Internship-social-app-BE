@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   getMyProfile,
+  getProfileByIdForViewer,
   getUserProfile,
   getProfileByIdParam,
   updateMyProfile,
@@ -13,5 +14,6 @@ profileRouter.get("/me", requireFirebaseAuth, getMyProfile);
 profileRouter.get("/users/:identifier", requireFirebaseAuth, getUserProfile);
 profileRouter.get("/:userId", requireFirebaseAuth, getProfileByIdParam);
 profileRouter.put("/me", requireFirebaseAuth, updateMyProfile);
+profileRouter.get("/:userId", requireFirebaseAuth, getProfileByIdForViewer);
 
 export default profileRouter;
