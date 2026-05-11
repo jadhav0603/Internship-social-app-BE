@@ -1,10 +1,13 @@
 import {
   clearConversationForSelf,
   createSession,
+  deleteConversationForSelf,
+  deleteMessages,
   deleteMessageForEveryone,
   deleteMessageForSelf,
   deleteSessionForSelf,
   editMessage,
+  getConversationSummaryForUser,
   listChatUsers,
   listConversations,
   muteConversationForSelf,
@@ -14,6 +17,8 @@ import {
   startConversation,
 } from "../../services/chatmessaging/chatService.js";
 import {uploadChatImages} from "../../services/chatmessaging/chatMediaService.js";
+import { getChatSocket } from "../../socket/chatmessaging/chatSocket.js";
+import { CHAT_SOCKET_EVENTS } from "../../socket/chatmessaging/socketEvents.js";
 
 const handleChatError = (res, error) => {
   const message = error.message || "Chat operation failed.";
@@ -23,7 +28,8 @@ const handleChatError = (res, error) => {
     message.startsWith("Invalid ") ||
     message.includes("required") ||
     message.includes("cannot") ||
-    message.includes("Only image uploads")
+    message.includes("Only image uploads") ||
+    message.includes("supported")
   ) {
     statusCode = 400;
   } else if (message.includes("not found")) {
@@ -38,6 +44,46 @@ const handleChatError = (res, error) => {
   return res.status(statusCode).json({
     success: false,
     message,
+  });
+};
+
+const conversationRoom = (conversationId) => `conversation:${conversationId}`;
+const userRoom = (userId) => `user:${userId}`;
+
+const emitConversationUpdate = async (conversationId, participantIds) => {
+  const io = getChatSocket();
+
+  if (!io) {
+    return;
+  }
+
+  await Promise.all(
+    participantIds.map(async (participantId) => {
+      const participant = { _id: participantId };
+      const summary = await getConversationSummaryForUser(participant, conversationId);
+      io.to(userRoom(String(participantId))).emit(CHAT_SOCKET_EVENTS.CONVERSATION_UPDATE, {
+        conversationId,
+        conversation: summary,
+      });
+    }),
+  );
+};
+
+const emitMessageMutation = (conversationId, payload, participantIds, scope = "everyone") => {
+  const io = getChatSocket();
+
+  if (!io) {
+    return;
+  }
+
+  if (scope === "self") {
+    io.to(userRoom(String(payload.actorUserId))).emit(CHAT_SOCKET_EVENTS.MESSAGE_UPDATE, payload);
+    return;
+  }
+
+  io.to(conversationRoom(conversationId)).emit(CHAT_SOCKET_EVENTS.MESSAGE_UPDATE, payload);
+  participantIds.forEach((participantId) => {
+    io.to(userRoom(String(participantId))).emit(CHAT_SOCKET_EVENTS.MESSAGE_UPDATE, payload);
   });
 };
 
@@ -156,6 +202,23 @@ export const uploadChatMediaController = async (req, res) => {
 export const editMessageController = async (req, res) => {
   try {
     const message = await editMessage(req.currentUser, req.params.messageId, req.body);
+    const conversation = await getConversationSummaryForUser(
+      req.currentUser,
+      message.conversationId,
+    );
+    const participantIds = conversation.participants.map((participant) => participant.id);
+    emitMessageMutation(
+      message.conversationId,
+      {
+        conversationId: message.conversationId,
+        action: "edit",
+        message,
+        messageIds: [message.id],
+        actorUserId: req.currentUser._id.toString(),
+      },
+      participantIds,
+    );
+    await emitConversationUpdate(conversation.id, participantIds);
 
     return res.status(200).json({
       success: true,
@@ -170,6 +233,17 @@ export const editMessageController = async (req, res) => {
 export const deleteMessageForSelfController = async (req, res) => {
   try {
     const result = await deleteMessageForSelf(req.currentUser, req.params.messageId);
+    emitMessageMutation(
+      result.conversationId,
+      {
+        conversationId: result.conversationId,
+        action: "delete:self",
+        messageIds: [result.messageId],
+        actorUserId: req.currentUser._id.toString(),
+      },
+      [],
+      "self",
+    );
 
     return res.status(200).json({
       success: true,
@@ -187,10 +261,62 @@ export const deleteMessageForEveryoneController = async (req, res) => {
       req.currentUser,
       req.params.messageId,
     );
+    const conversation = await getConversationSummaryForUser(
+      req.currentUser,
+      result.conversationId,
+    );
+    const participantIds = conversation.participants.map((participant) => participant.id);
+    emitMessageMutation(
+      conversation.id,
+      {
+        conversationId: conversation.id,
+        action: "delete:everyone",
+        messageIds: [result.messageId],
+        actorUserId: req.currentUser._id.toString(),
+      },
+      participantIds,
+    );
+    await emitConversationUpdate(conversation.id, participantIds);
 
     return res.status(200).json({
       success: true,
       message: "Message deleted for everyone.",
+      data: result,
+    });
+  } catch (error) {
+    return handleChatError(res, error);
+  }
+};
+
+export const deleteMessagesController = async (req, res) => {
+  try {
+    const result = await deleteMessages(req.currentUser, req.params.conversationId, req.body);
+    const conversation = await getConversationSummaryForUser(
+      req.currentUser,
+      req.params.conversationId,
+    );
+    const participantIds = conversation.participants.map((participant) => participant.id);
+
+    emitMessageMutation(
+      conversation.id,
+      {
+        conversationId: conversation.id,
+        action: result.scope === "everyone" ? "delete:everyone" : "delete:self",
+        messageIds: result.messageIds,
+        messages: result.messages,
+        actorUserId: req.currentUser._id.toString(),
+      },
+      participantIds,
+      result.scope,
+    );
+    await emitConversationUpdate(conversation.id, participantIds);
+
+    return res.status(200).json({
+      success: true,
+      message:
+        result.scope === "everyone"
+          ? "Messages deleted for everyone."
+          : "Messages hidden for current user.",
       data: result,
     });
   } catch (error) {
@@ -222,6 +348,23 @@ export const clearConversationController = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Conversation cleared for current user.",
+      data: result,
+    });
+  } catch (error) {
+    return handleChatError(res, error);
+  }
+};
+
+export const deleteConversationController = async (req, res) => {
+  try {
+    const result = await deleteConversationForSelf(
+      req.currentUser,
+      req.params.conversationId,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Conversation deleted for current user.",
       data: result,
     });
   } catch (error) {
