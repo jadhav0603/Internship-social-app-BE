@@ -14,6 +14,14 @@ const getUploadFolder = (firebaseUid) => `${env.cloudinaryUploadFolder}/${fireba
 const getProfilePicturesFolder = () =>
   `${env.cloudinaryUploadFolder}/${env.profilePicturesFolder}`;
 
+const getPlayableVideoUrl = (cloudinary, publicId) =>
+  cloudinary.url(publicId, {
+    resource_type: "video",
+    secure: true,
+    format: "mp4",
+    transformation: [{ video_codec: "h264", quality: "auto:good" }],
+  });
+
 export const uploadMediaFile = async ({ file, firebaseUid, uploadType = "post_media" }) => {
   ensureCloudinaryConfigured();
 
@@ -50,7 +58,10 @@ export const uploadMediaFile = async ({ file, firebaseUid, uploadType = "post_me
   const mediaType = result.resource_type === "video" ? "video" : "image";
 
   return {
-    mediaUrl: result.secure_url,
+    mediaUrl:
+      mediaType === "video"
+        ? getPlayableVideoUrl(cloudinary, result.public_id)
+        : result.secure_url,
     mediaType,
     publicId: result.public_id,
     format: result.format || "",

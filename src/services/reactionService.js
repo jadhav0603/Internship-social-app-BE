@@ -83,6 +83,16 @@ const buildSummaryWithNames = async ({ targetType, targetId, currentUserId }) =>
 const getPostOwnerId = (post) =>
   post?.author?.toString?.() || "";
 
+const getPostOwnerById = async (postId) => {
+  const post = await Post.findById(postId).select("author userId firebaseUid isActive");
+
+  if (!post || post.isActive === false) {
+    return "";
+  }
+
+  return getPostOwnerId(post);
+};
+
 const syncTargetLikesCount = async ({ targetType, targetId }) => {
   const [totalLikes, likedUserIds] = await Promise.all([
     countLikesForTarget({
@@ -136,6 +146,7 @@ const loadReactionTarget = async ({ targetType, targetId }) => {
       target: post,
       postId: post._id.toString(),
       ownerId: getPostOwnerId(post),
+      postOwnerId: getPostOwnerId(post),
     };
   }
 
@@ -152,12 +163,15 @@ const loadReactionTarget = async ({ targetType, targetId }) => {
     throw new AppError("This comment is not available for reactions.", 409, "COMMENT_NOT_REACTABLE");
   }
 
+  const postOwnerId = await getPostOwnerById(comment.postId);
+
   return {
     targetType: normalizedTargetType,
     targetId: normalizedTargetId,
     target: comment,
     postId: comment.postId.toString(),
     ownerId: comment.userId?._id?.toString?.() || "",
+    postOwnerId,
   };
 };
 
@@ -200,26 +214,59 @@ const emitLikeEvent = ({
   emitPostRoomEvent(postId, action === "removed" ? "post:unliked" : "post:liked", payload);
 };
 
-const sendLikeNotification = async ({ targetType, ownerId, targetId, postId, actor }) => {
-  if (!ownerId || ownerId === actor._id.toString()) {
+const sendLikeNotification = async ({
+  targetType,
+  ownerId,
+  postOwnerId,
+  targetId,
+  postId,
+  actor,
+}) => {
+  const actorId = actor._id.toString();
+  const recipients =
+    targetType === "comment"
+      ? Array.from(new Set([ownerId, postOwnerId].filter(Boolean)))
+      : Array.from(new Set([postOwnerId || ownerId].filter(Boolean)));
+
+  if (recipients.length === 0) {
     return;
   }
 
-  const result = await sendPushToUser({
-    userId: ownerId,
-    title: targetType === "post" ? "New post like" : "New comment like",
-    body: `${actor.displayName || actor.email || "Someone"} liked your ${targetType}.`,
-    data: {
-      type: targetType === "post" ? "post_like" : "comment_like",
-      postId,
-      targetId: targetId.toString(),
-      actorId: actor._id.toString(),
-    },
-  });
+  await Promise.allSettled(
+    recipients
+      .filter((recipientId) => recipientId && recipientId !== actorId)
+      .map(async (recipientId) => {
+        const isCommentOwner = recipientId === ownerId;
+        const title =
+          targetType === "post"
+            ? "New post like"
+            : isCommentOwner
+              ? "New comment like"
+              : "New activity on your post";
+        const body =
+          targetType === "post"
+            ? `${actor.displayName || actor.email || "Someone"} liked your post.`
+            : isCommentOwner
+              ? `${actor.displayName || actor.email || "Someone"} liked your comment.`
+              : `${actor.displayName || actor.email || "Someone"} liked a comment on your post.`;
 
-  if (!result.success && result.reason !== "firebase_not_configured") {
-    console.warn("Push notification failed (like):", result.message || result.reason);
-  }
+        const result = await sendPushToUser({
+          userId: recipientId,
+          title,
+          body,
+          data: {
+            type: targetType === "post" ? "post_like" : "comment_like",
+            postId,
+            targetId: targetId.toString(),
+            actorId,
+          },
+        });
+
+        if (!result.success && result.reason !== "firebase_not_configured") {
+          console.warn("Push notification failed (like):", result.message || result.reason);
+        }
+      }),
+  );
 };
 
 export const likeTarget = async ({
@@ -325,6 +372,7 @@ export const likeTarget = async ({
   await sendLikeNotification({
     targetType: targetInfo.targetType,
     ownerId: targetInfo.ownerId,
+    postOwnerId: targetInfo.postOwnerId,
     targetId: targetInfo.targetId,
     postId: targetInfo.postId,
     actor: currentUser,

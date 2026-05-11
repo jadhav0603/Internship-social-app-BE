@@ -12,7 +12,19 @@ const getFileExtension = (fileName = "", mimeType = "") => {
   return mimeExtension ? mimeExtension.trim() : "jpg";
 };
 
-const uploadSingleImage = (file, currentUserId) =>
+const getAttachmentKind = (resourceType = "", mimeType = "") => {
+  if (resourceType === "video" || mimeType.startsWith("video/")) {
+    return "video";
+  }
+
+  if (resourceType === "raw" || mimeType.startsWith("application/") || mimeType.startsWith("audio/")) {
+    return "file";
+  }
+
+  return "image";
+};
+
+const uploadSingleMedia = (file, currentUserId) =>
   new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
@@ -24,30 +36,35 @@ const uploadSingleImage = (file, currentUserId) =>
       },
       (error, result) => {
         if (error || !result) {
-          reject(error || new Error("Image upload failed."));
+          reject(error || new Error("Media upload failed."));
           return;
         }
 
+        const mimeType = file.mimetype || "application/octet-stream";
+        const attachmentKind = getAttachmentKind(result.resource_type || "", mimeType);
+        const isVideo = attachmentKind === "video";
+
         resolve({
-          kind: result.resource_type === "video" ? "video" : "image",
+          kind: attachmentKind,
           url: result.secure_url,
-          thumbnailUrl:
-            result.resource_type === "video"
+          thumbnailUrl: isVideo
               ? cloudinary.url(result.public_id, {
                   resource_type: "video",
                   secure: true,
                   format: "jpg",
                   start_offset: "0",
                 })
-              : result.secure_url,
-          mimeType: file.mimetype || "image/jpeg",
+              : attachmentKind === "image"
+              ? result.secure_url
+              : "",
+          mimeType,
           fileName:
             file.originalname ||
-            `image-${Date.now()}.${getFileExtension("", file.mimetype)}`,
+            `file-${Date.now()}.${getFileExtension("", mimeType)}`,
           size: Number(file.size || result.bytes || 0),
-          width: Number(result.width || 0),
-          height: Number(result.height || 0),
-          duration: null,
+          width: Number(result.width || 0) || null,
+          height: Number(result.height || 0) || null,
+          duration: Number(result.duration || 0) || null,
           publicId: result.public_id,
           resourceType: result.resource_type || "image",
         });
@@ -65,10 +82,10 @@ export const uploadChatImages = async (currentUser, files = []) => {
   }
 
   if (!Array.isArray(files) || files.length === 0) {
-    throw new Error("At least one image file is required.");
+    throw new Error("At least one media file is required.");
   }
 
   return Promise.all(
-    files.map(file => uploadSingleImage(file, currentUser._id.toString())),
+    files.map(file => uploadSingleMedia(file, currentUser._id.toString())),
   );
 };
