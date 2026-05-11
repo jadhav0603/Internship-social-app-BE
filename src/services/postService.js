@@ -10,8 +10,12 @@ const SUPPORTED_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
 const DEFAULT_TEXT_POST_STYLE = {
   backgroundColor: "#2F3642",
   textColor: "#F8FAFC",
+  fontStyle: "normal",
+  fontWeight: "400",
 };
 const HEX_COLOR_PATTERN = /^#([0-9a-f]{6})$/i;
+const SUPPORTED_TEXT_FONT_STYLES = new Set(["normal", "italic"]);
+const SUPPORTED_TEXT_FONT_WEIGHTS = new Set(["400", "500", "600", "700"]);
 
 const normalizeText = (value = "") => String(value).trim();
 const normalizeHashtag = (value = "") => {
@@ -111,6 +115,17 @@ const normalizeTextPostStyle = (textStyle = null) => {
     return DEFAULT_TEXT_POST_STYLE;
   }
 
+  const fontStyle = normalizeText(textStyle.fontStyle) || DEFAULT_TEXT_POST_STYLE.fontStyle;
+  const fontWeight = normalizeText(textStyle.fontWeight) || DEFAULT_TEXT_POST_STYLE.fontWeight;
+
+  if (!SUPPORTED_TEXT_FONT_STYLES.has(fontStyle)) {
+    throw new Error("Text post font style must be normal or italic.");
+  }
+
+  if (!SUPPORTED_TEXT_FONT_WEIGHTS.has(fontWeight)) {
+    throw new Error("Text post font weight must be 400, 500, 600, or 700.");
+  }
+
   return {
     backgroundColor: normalizeHexColor(
       textStyle.backgroundColor,
@@ -120,6 +135,8 @@ const normalizeTextPostStyle = (textStyle = null) => {
       textStyle.textColor,
       DEFAULT_TEXT_POST_STYLE.textColor,
     ),
+    fontStyle,
+    fontWeight,
   };
 };
 
@@ -251,6 +268,12 @@ const toPostResponse = (post, user) => {
               post.textStyle?.textColor,
               DEFAULT_TEXT_POST_STYLE.textColor,
             ),
+            fontStyle: SUPPORTED_TEXT_FONT_STYLES.has(post.textStyle?.fontStyle)
+              ? post.textStyle.fontStyle
+              : DEFAULT_TEXT_POST_STYLE.fontStyle,
+            fontWeight: SUPPORTED_TEXT_FONT_WEIGHTS.has(post.textStyle?.fontWeight)
+              ? post.textStyle.fontWeight
+              : DEFAULT_TEXT_POST_STYLE.fontWeight,
           }
         : undefined,
     media:
