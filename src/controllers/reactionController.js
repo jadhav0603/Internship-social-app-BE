@@ -17,7 +17,10 @@ export const createReactionController = async (req, res) => {
     return sendSuccess(res, {
       statusCode: result.wasCreated ? 201 : 200,
       message: result.wasCreated ? "Like added successfully." : "Target already liked.",
-      data: result,
+      data: {
+        ...result,
+        likesCount: result.likeSummary.total,
+      },
     });
   } catch (error) {
     return sendError(res, error, "Unable to like target.");
@@ -34,7 +37,10 @@ export const deleteReactionController = async (req, res) => {
 
     return sendSuccess(res, {
       message: result.removed ? "Like removed successfully." : "No like found to remove.",
-      data: result,
+      data: {
+        ...result,
+        likesCount: result.likeSummary.total,
+      },
     });
   } catch (error) {
     return sendError(res, error, "Unable to remove like.");
@@ -51,7 +57,10 @@ export const togglePostLikeController = async (req, res) => {
 
     return sendSuccess(res, {
       message: result.action === "liked" ? "Post liked successfully." : "Post unliked successfully.",
-      data: result,
+      data: {
+        ...result,
+        likesCount: result.likeSummary.total,
+      },
     });
   } catch (error) {
     return sendError(res, error, "Unable to toggle post like.");
@@ -69,7 +78,10 @@ export const toggleCommentLikeController = async (req, res) => {
     return sendSuccess(res, {
       message:
         result.action === "liked" ? "Comment liked successfully." : "Comment unliked successfully.",
-      data: result,
+      data: {
+        ...result,
+        likesCount: result.likeSummary.total,
+      },
     });
   } catch (error) {
     return sendError(res, error, "Unable to toggle comment like.");
