@@ -1,4 +1,5 @@
 import Friendship from "../models/friendshipModel.js";
+import mongoose from "mongoose";
 import Post from "../models/postModel.js";
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
@@ -94,6 +95,20 @@ const getProfilePayload = async (user) => {
 
 export const getProfileByFirebaseUid = async (firebaseUid) => {
   const user = await User.findOne({ firebaseUid });
+
+  if (!user) {
+    return null;
+  }
+
+  return getProfilePayload(user);
+};
+
+export const getProfileById = async (userId) => {
+  if (!mongoose.Types.ObjectId.isValid(userId)) {
+    throw new Error("Invalid user id.");
+  }
+
+  const user = await User.findById(userId);
 
   if (!user) {
     return null;
