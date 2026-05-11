@@ -2,7 +2,6 @@ import { Router } from "express";
 import {
   createCommentController,
   deleteCommentController,
-  hideCommentController,
   listCommentRepliesController,
   listPostCommentsController,
   pinCommentController,
@@ -59,16 +58,7 @@ const validatePinPayload = (req) => {
   };
 };
 
-const validateHidePayload = (req) => {
-  if (typeof req.body?.isHidden !== "boolean") {
-    throw new AppError("isHidden must be a boolean.", 400, "INVALID_HIDE_VALUE");
-  }
 
-  return {
-    isHidden: req.body.isHidden,
-    reason: normalizeText(req.body?.reason).slice(0, 240),
-  };
-};
 
 const commentRateLimit = createRateLimitMiddleware({
   windowMs: env.commentRateLimitWindowMs || 60_000,
@@ -106,10 +96,6 @@ commentRouter.post(
   pinCommentController,
 );
 
-commentRouter.post(
-  "/comments/:commentId/hide",
-  validateRequest(validateHidePayload),
-  hideCommentController,
-);
+
 
 export default commentRouter;

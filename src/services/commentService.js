@@ -143,10 +143,6 @@ const getCommentState = (comment) => {
     return "deleted";
   }
 
-  if (comment.isHidden) {
-    return "hidden";
-  }
-
   return "active";
 };
 
@@ -158,10 +154,6 @@ const getVisibleCommentText = (comment, currentUserId, postOwnerId) => {
 
   if (comment.isDeleted) {
     return "Comment deleted.";
-  }
-
-  if (comment.isHidden && !isPrivilegedViewer) {
-    return "Comment hidden by moderator.";
   }
 
   return comment.text;
@@ -204,23 +196,19 @@ const toCommentResponse = (comment, { currentUser, post, likeSummary } = {}) => 
     isDeleted: comment.isDeleted,
     deletedAt: comment.deletedAt,
     isPinned: comment.isPinned,
-    isHidden: comment.isHidden,
-    hiddenAt: comment.hiddenAt,
-    hiddenReason: comment.isHidden ? comment.hiddenReason : "",
     state: getCommentState(comment),
     replyingTo: parentComment
       ? {
           commentId: parentComment._id.toString(),
           user: toPublicUser(parentComment.userId),
           isDeleted: Boolean(parentComment.isDeleted),
-          isHidden: Boolean(parentComment.isHidden),
         }
       : null,
     permissions: {
       canEdit: currentUserId === commentOwnerId && !comment.isDeleted,
       canDelete: currentUser ? canDeleteComment(currentUser, post, comment) : false,
       canModerate: currentUser ? canModerateComment(currentUser, post) : false,
-      canReply: !comment.isDeleted && !comment.isHidden,
+      canReply: !comment.isDeleted,
     },
     createdAt: comment.createdAt,
     updatedAt: comment.updatedAt,
@@ -395,7 +383,7 @@ export const replyToComment = async ({
 }) => {
   const parentComment = await loadCommentOrThrow(commentId);
 
-  if (parentComment.isDeleted || parentComment.isHidden) {
+  if (parentComment.isDeleted) {
     throw new AppError("You cannot reply to this comment.", 409, "COMMENT_NOT_REPLYABLE");
   }
 
@@ -459,10 +447,6 @@ export const updateComment = async ({ commentId, currentUser, text, mentionedUse
     throw new AppError("Deleted comments cannot be edited.", 409, "COMMENT_ALREADY_DELETED");
   }
 
-  if (comment.isHidden) {
-    throw new AppError("Hidden comments cannot be edited.", 409, "COMMENT_HIDDEN");
-  }
-
   const inheritedMentionIds =
     comment.parentId?.userId?._id?.toString?.() || comment.parentId?.userId?.toString?.()
       ? [comment.parentId.userId._id?.toString?.() || comment.parentId.userId.toString()]
@@ -507,16 +491,20 @@ export const deleteComment = async ({ commentId, currentUser }) => {
     throw new AppError("Comment is already deleted.", 409, "COMMENT_ALREADY_DELETED");
   }
 
-  comment.text = "";
-  comment.isDeleted = true;
-  comment.deletedAt = new Date();
-  comment.deletedBy = currentUser._id;
-  comment.isPinned = false;
+  // Count active replies before cascade-deleting (top-level only)
+  let cascadedReplyCount = 0;
+  if (!comment.parentId) {
+    const replyResult = await Comment.deleteMany({ parentId: comment._id });
+    cascadedReplyCount = replyResult.deletedCount || 0;
+  }
 
-  const deletedComment = await saveCommentDocument(comment);
+  // Hard-delete the comment itself
+  await Comment.deleteOne({ _id: comment._id });
 
+  // Decrement post commentsCount for the deleted comment + all cascaded replies
+  const totalDeleted = 1 + cascadedReplyCount;
   const updates = [
-    Post.findByIdAndUpdate(comment.postId, { $inc: { commentsCount: -1 } }),
+    Post.findByIdAndUpdate(comment.postId, { $inc: { commentsCount: -totalDeleted } }),
   ];
 
   if (comment.parentId) {
@@ -525,7 +513,7 @@ export const deleteComment = async ({ commentId, currentUser }) => {
 
   await Promise.all(updates);
 
-  const response = toCommentResponse(deletedComment, {
+  const response = toCommentResponse(comment, {
     currentUser,
     post,
   });
@@ -538,6 +526,8 @@ export const deleteComment = async ({ commentId, currentUser }) => {
 
   return response;
 };
+
+
 
 export const reportComment = async ({ commentId, currentUser, reason = "" }) => {
   const comment = await loadCommentOrThrow(commentId);
@@ -559,13 +549,6 @@ export const reportComment = async ({ commentId, currentUser, reason = "" }) => 
     reason: normalizeText(reason).slice(0, 240),
   });
   comment.reportCount = comment.reports.length;
-
-  if (comment.reportCount >= env.commentAutoHideReports && !comment.isHidden) {
-    comment.isHidden = true;
-    comment.hiddenAt = new Date();
-    comment.hiddenBy = null;
-    comment.hiddenReason = "Automatically hidden after repeated reports.";
-  }
 
   const savedComment = await saveCommentDocument(comment);
   const post = await loadPostOrThrow(savedComment.postId);
@@ -609,29 +592,3 @@ export const pinComment = async ({ commentId, currentUser, isPinned }) => {
   return response;
 };
 
-export const hideComment = async ({ commentId, currentUser, isHidden, reason = "" }) => {
-  const comment = await loadCommentOrThrow(commentId);
-  const post = await loadPostOrThrow(comment.postId);
-
-  if (!canModerateComment(currentUser, post)) {
-    throw new AppError("Only the post owner can hide comments.", 403, "COMMENT_HIDE_FORBIDDEN");
-  }
-
-  comment.isHidden = Boolean(isHidden);
-  comment.hiddenAt = comment.isHidden ? new Date() : null;
-  comment.hiddenBy = comment.isHidden ? currentUser._id : null;
-  comment.hiddenReason = comment.isHidden ? normalizeText(reason).slice(0, 240) : "";
-
-  const savedComment = await saveCommentDocument(comment);
-  const response = toCommentResponse(savedComment, {
-    currentUser,
-    post,
-  });
-
-  emitPostRoomEvent(savedComment.postId, "comment:updated", {
-    postId: savedComment.postId.toString(),
-    comment: response,
-  });
-
-  return response;
-};
