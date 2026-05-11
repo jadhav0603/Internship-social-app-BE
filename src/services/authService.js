@@ -103,7 +103,7 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
     { userId: user._id },
     { $setOnInsert: { userId: user._id } },
     {
-      new: true,
+      returnDocument: 'after',
       upsert: true,
       setDefaultsOnInsert: true,
     },
