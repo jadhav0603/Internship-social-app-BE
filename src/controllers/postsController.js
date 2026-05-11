@@ -46,7 +46,11 @@ export const getFeedPosts = async (req, res) => {
     const cursor = req.query.cursor || null;
     const limit = parseInt(req.query.limit, 10) || 10;
 
-    const data = await getFeed({cursor, limit});
+    const data = await getFeed({
+      cursor,
+      limit,
+      viewerFirebaseUid: getAuthenticatedUid(req),
+    });
 
     return res.status(200).json({
       success: true,
