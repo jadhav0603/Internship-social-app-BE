@@ -557,30 +557,6 @@ export const createPost = async (firebaseUid, payload = {}) => {
   return toPostResponse(post, author);
 };
 
-const buildCursorQuery = (cursor) => {
-  if (!cursor) {
-    return {};
-  }
-
-  const [cursorTime, cursorId] = String(cursor).split("_");
-  const cursorDate = new Date(cursorTime);
-  if (Number.isNaN(cursorDate.getTime()) || !cursorId) {
-    return {};
-  }
-export const getFeed = async ({ cursor, limit = 10, firebaseUid }) => {
-  const query = { isActive: true, privacy: "public" };
-
-  return {
-    $or: [
-      { createdAt: { $lt: cursorDate } },
-      {
-        createdAt: cursorDate,
-        _id: { $lt: cursorId },
-      },
-    ],
-  };
-};
-
 const getAuthorIdFromPost = (post) => {
   if (post?.author?._id) {
     return post.author._id.toString();
@@ -706,7 +682,7 @@ const getViewerContext = async (viewerFirebaseUid) => {
   };
 };
 
-export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "" }) => {
+export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", firebaseUid = "" }) => {
   const safeLimitRaw = Number(limit);
   const safeLimit = Number.isFinite(safeLimitRaw) ? Math.min(Math.max(Math.floor(safeLimitRaw), 1), 25) : 10;
   const pageChunkSize = Math.max(safeLimit * 4, 40);
