@@ -1,8 +1,8 @@
 import mongoose from "mongoose";
-import ChatSession from "../../models/chatmessaging/chatSessionModel.js";
 import Conversation from "../../models/chatmessaging/conversationModel.js";
-import Message from "../../models/chatmessaging/messageModel.js";
 import User from "../../models/userModel.js";
+import UserSettings from "../../models/userSettingsModel.js";
+import { sendPushToUser } from "../notificationService.js";
 
 const { Types } = mongoose;
 
@@ -34,15 +34,6 @@ const idsEqual = (left, right) => String(left) === String(right);
 const buildConversationKey = (userAId, userBId) =>
   [String(userAId), String(userBId)].sort().join(":");
 
-const getParticipantState = (conversation, userId) =>
-  conversation.participantStates.find((state) => idsEqual(state.userId, userId));
-
-const getSessionVisibility = (session, userId) =>
-  session.visibility.find((entry) => idsEqual(entry.userId, userId));
-
-const getMessageVisibility = (message, userId) =>
-  message.visibility.find((entry) => idsEqual(entry.userId, userId));
-
 const normalizeMessageText = (value) => {
   if (typeof value !== "string") {
     return "";
@@ -51,8 +42,35 @@ const normalizeMessageText = (value) => {
   return value.trim();
 };
 
+const sortMessagesAsc = (items) =>
+  [...items].sort((left, right) => {
+    const leftTime = new Date(left.createdAt).getTime();
+    const rightTime = new Date(right.createdAt).getTime();
+
+    if (leftTime !== rightTime) {
+      return leftTime - rightTime;
+    }
+
+    return String(left._id).localeCompare(String(right._id));
+  });
+
+const sortMessagesDesc = (items) =>
+  sortMessagesAsc(items).reverse();
+
+const sortSessionsDesc = (items) =>
+  [...items].sort((left, right) => {
+    const leftTime = new Date(left.updatedAt || left.createdAt).getTime();
+    const rightTime = new Date(right.updatedAt || right.createdAt).getTime();
+
+    if (leftTime !== rightTime) {
+      return rightTime - leftTime;
+    }
+
+    return String(right._id).localeCompare(String(left._id));
+  });
+
 const buildMessagePreview = (message) => {
-  if (message.deletedForEveryoneAt) {
+  if (!message.isActive || message.deletedForEveryoneAt) {
     return "Message deleted";
   }
 
@@ -62,10 +80,6 @@ const buildMessagePreview = (message) => {
 
   if (message.type === "image") {
     return message.text ? message.text.slice(0, 160) : "Photo";
-  }
-
-  if (message.type === "text") {
-    return message.text.slice(0, 160);
   }
 
   if (message.type === "media") {
@@ -93,176 +107,40 @@ const toDirectoryUserSummary = (user, conversation = null) => ({
   lastLoginAt: user.lastLoginAt,
 });
 
-const toConversationSummary = (conversation, currentUserId, usersById, visibleLastMessage = null) => {
-  const state = getParticipantState(conversation, currentUserId);
-  const otherParticipantId = conversation.participants.find((participantId) => !idsEqual(participantId, currentUserId));
-  const otherParticipant = usersById.get(String(otherParticipantId));
-  const otherParticipantState = otherParticipantId
-    ? getParticipantState(conversation, otherParticipantId)
-    : null;
+const getParticipantState = (conversation, userId) =>
+  conversation.participantStates.find((state) => idsEqual(state.userId, userId));
 
-  return {
-    id: conversation._id.toString(),
-    conversationKey: conversation.conversationKey,
-    participants: conversation.participants.map((participantId) => {
-      const user = usersById.get(String(participantId));
-      return user ? toUserSummary(user) : { id: String(participantId) };
-    }),
-    otherParticipant: otherParticipant ? toUserSummary(otherParticipant) : { id: String(otherParticipantId) },
-    lastMessage: visibleLastMessage
-      ? {
-          messageId: String(visibleLastMessage._id),
-          sessionId: String(visibleLastMessage.sessionId),
-          senderId: String(visibleLastMessage.senderId),
-          type: visibleLastMessage.type,
-          textPreview: buildMessagePreview(visibleLastMessage),
-          createdAt: visibleLastMessage.createdAt,
-        }
-      : conversation.lastMessage?.messageId
-      ? {
-          messageId: String(conversation.lastMessage.messageId),
-          sessionId: conversation.lastMessage.sessionId ? String(conversation.lastMessage.sessionId) : null,
-          senderId: conversation.lastMessage.senderId ? String(conversation.lastMessage.senderId) : null,
-          type: conversation.lastMessage.type,
-          textPreview: conversation.lastMessage.textPreview,
-          createdAt: conversation.lastMessage.createdAt,
-        }
-      : null,
-    unreadCount: state?.unreadCount || 0,
-    isVisible: state?.isVisible ?? true,
-    clearedAt: state?.clearedAt || null,
-    otherParticipantLastReadAt: otherParticipantState?.lastReadMessageAt || null,
-    otherParticipantLastDeliveredAt: otherParticipantState?.lastDeliveredMessageAt || null,
-    createdAt: conversation.createdAt,
-    updatedAt: conversation.updatedAt,
-  };
-};
+const getSessionVisibility = (session, userId) =>
+  session.visibility.find((entry) => idsEqual(entry.userId, userId));
 
-const toSessionResponse = (session) => ({
-  id: session._id.toString(),
-  conversationId: session.conversationId.toString(),
-  createdBy: session.createdBy.toString(),
-  title: session.title,
-  messageCount: session.messageCount,
-  lastMessageAt: session.lastMessageAt,
-  lastMessageId: session.lastMessageId ? session.lastMessageId.toString() : null,
-  createdAt: session.createdAt,
-  updatedAt: session.updatedAt,
-});
+const getMessageVisibility = (message, userId) =>
+  message.visibility.find((entry) => idsEqual(entry.userId, userId));
 
-const toMessageResponse = (message, currentUserId, conversation = null) => {
-  const selfVisibility = getMessageVisibility(message, currentUserId);
-  const otherParticipantState = conversation
-    ? conversation.participantStates.find((state) => !idsEqual(state.userId, currentUserId))
-    : null;
-  const seenAt =
-    otherParticipantState?.lastReadMessageAt &&
-    idsEqual(message.senderId, currentUserId) &&
-    new Date(otherParticipantState.lastReadMessageAt).getTime() >=
-      new Date(message.createdAt).getTime()
-      ? otherParticipantState.lastReadMessageAt
-      : null;
-  const deliveredAt =
-    otherParticipantState?.lastDeliveredMessageAt &&
-    idsEqual(message.senderId, currentUserId) &&
-    new Date(otherParticipantState.lastDeliveredMessageAt).getTime() >=
-      new Date(message.createdAt).getTime()
-      ? otherParticipantState.lastDeliveredMessageAt
-      : null;
-
-  return {
-    id: message._id.toString(),
-    conversationId: message.conversationId.toString(),
-    sessionId: message.sessionId.toString(),
-    senderId: message.senderId.toString(),
-    type: message.type,
-    text: message.deletedForEveryoneAt ? "" : message.text,
-    attachments: message.deletedForEveryoneAt ? [] : message.attachments,
-    editedAt: message.editedAt,
-    deletedForEveryoneAt: message.deletedForEveryoneAt,
-    deletedForEveryoneBy: message.deletedForEveryoneBy ? message.deletedForEveryoneBy.toString() : null,
-    deletedForSelfAt: selfVisibility?.deletedForSelfAt || null,
-    deliveryStatus: seenAt ? "seen" : deliveredAt ? "received" : "sent",
-    deliveredAt,
-    seenAt,
-    createdAt: message.createdAt,
-    updatedAt: message.updatedAt,
-  };
-};
-
-const applyConversationCursor = async (cursorId) => {
-  if (!cursorId) {
-    return null;
+const getSessionSubdoc = (conversation, sessionId) => {
+  const subdoc = conversation.sessions.id(sessionId);
+  if (subdoc) {
+    return subdoc;
   }
 
-  const cursorConversation = await Conversation.findById(cursorId).select("_id updatedAt").lean();
-
-  if (!cursorConversation) {
-    throw new Error("Invalid conversation cursor.");
-  }
-
-  return {
-    $or: [
-      { updatedAt: { $lt: cursorConversation.updatedAt } },
-      {
-        updatedAt: cursorConversation.updatedAt,
-        _id: { $lt: cursorConversation._id },
-      },
-    ],
-  };
+  return conversation.sessions.find((session) => idsEqual(session._id, sessionId)) || null;
 };
 
-const applySessionCursor = async (cursorId) => {
-  if (!cursorId) {
-    return null;
+const getMessageSubdoc = (conversation, messageId) => {
+  const subdoc = conversation.messages.id(messageId);
+  if (subdoc) {
+    return subdoc;
   }
 
-  const cursorSession = await ChatSession.findById(cursorId).select("_id updatedAt").lean();
-
-  if (!cursorSession) {
-    throw new Error("Invalid session cursor.");
-  }
-
-  return {
-    $or: [
-      { updatedAt: { $lt: cursorSession.updatedAt } },
-      {
-        updatedAt: cursorSession.updatedAt,
-        _id: { $lt: cursorSession._id },
-      },
-    ],
-  };
+  return conversation.messages.find((message) => idsEqual(message._id, messageId)) || null;
 };
 
-const applyMessageCursor = async (cursorId) => {
-  if (!cursorId) {
-    return null;
-  }
-
-  const cursorMessage = await Message.findById(cursorId).select("_id createdAt").lean();
-
-  if (!cursorMessage) {
-    throw new Error("Invalid message cursor.");
-  }
-
-  return {
-    $or: [
-      { createdAt: { $lt: cursorMessage.createdAt } },
-      {
-        createdAt: cursorMessage.createdAt,
-        _id: { $lt: cursorMessage._id },
-      },
-    ],
-  };
-};
-
-const loadParticipantUsers = async (participantIds) => {
-  const users = await User.find({ _id: { $in: participantIds } });
-  return new Map(users.map((user) => [String(user._id), user]));
-};
+const isConversationDocument = (value) =>
+  Boolean(value && typeof value === "object" && value._id && Array.isArray(value.participants));
 
 const assertConversationParticipant = (conversation, userId) => {
-  const isParticipant = conversation.participants.some((participantId) => idsEqual(participantId, userId));
+  const isParticipant = conversation.participants.some((participantId) =>
+    idsEqual(participantId, userId),
+  );
 
   if (!isParticipant) {
     throw new Error("You are not a participant in this conversation.");
@@ -328,6 +206,303 @@ const updateParticipantDeliveryState = (conversation, userId, deliveredAt) => {
   return true;
 };
 
+const loadParticipantUsers = async (participantIds) => {
+  const users = await User.find({ _id: { $in: participantIds } });
+  return new Map(users.map((user) => [String(user._id), user]));
+};
+
+const getVisibleSessionItems = (conversation, userId, query = {}) => {
+  const limit = clampLimit(query.sessionLimit, DEFAULT_SESSION_LIMIT);
+  const sessions = sortSessionsDesc(
+    conversation.sessions.filter((session) => {
+      const visibility = getSessionVisibility(session, userId);
+      return visibility ? !visibility.isDeleted : true;
+    }),
+  );
+
+  let cursorIndex = 0;
+  if (query.sessionCursor) {
+    cursorIndex = sessions.findIndex((session) => idsEqual(session._id, query.sessionCursor));
+    if (cursorIndex === -1) {
+      throw new Error("Invalid session cursor.");
+    }
+    cursorIndex += 1;
+  }
+
+  const pageItems = sessions.slice(cursorIndex, cursorIndex + limit);
+  const nextCursorSource = sessions[cursorIndex + limit];
+
+  return {
+    items: pageItems,
+    nextCursor: nextCursorSource ? nextCursorSource._id.toString() : null,
+  };
+};
+
+const isMessageVisibleForUser = (conversation, message, userId, clearedAt = null) => {
+  const visibility = getMessageVisibility(message, userId);
+  const session = getSessionSubdoc(conversation, message.sessionId);
+  const sessionVisibility = session ? getSessionVisibility(session, userId) : null;
+
+  if (!visibility || visibility.isActive === false || visibility.deletedForSelfAt) {
+    return false;
+  }
+
+  if (sessionVisibility?.isDeleted) {
+    return false;
+  }
+
+  if (clearedAt && new Date(message.createdAt).getTime() <= new Date(clearedAt).getTime()) {
+    return false;
+  }
+
+  return true;
+};
+
+const getVisibleMessagesForUser = (conversation, userId, query = {}, clearedAtOverride = undefined) => {
+  const participantState = getParticipantState(conversation, userId);
+  const clearedAt =
+    clearedAtOverride === undefined ? participantState?.clearedAt || null : clearedAtOverride;
+  const limit = clampLimit(query.messageLimit, DEFAULT_MESSAGE_LIMIT);
+
+  let messages = sortMessagesAsc(
+    conversation.messages.filter((message) => {
+      if (query.sessionId && !idsEqual(message.sessionId, query.sessionId)) {
+        return false;
+      }
+
+      return isMessageVisibleForUser(conversation, message, userId, clearedAt);
+    }),
+  );
+
+  if (query.messageCursor) {
+    const cursorIndex = messages.findIndex((message) => idsEqual(message._id, query.messageCursor));
+    if (cursorIndex === -1) {
+      throw new Error("Invalid message cursor.");
+    }
+
+    messages = messages.slice(0, cursorIndex);
+  }
+
+  const desc = [...messages].reverse();
+  const pageItems = desc.slice(0, limit);
+  const nextCursorSource = desc[limit];
+
+  return {
+    items: pageItems.reverse(),
+    nextCursor: nextCursorSource ? nextCursorSource._id.toString() : null,
+  };
+};
+
+const findLatestVisibleMessage = (conversation, userId, clearedAtOverride = undefined) => {
+  const visible = getVisibleMessagesForUser(
+    conversation,
+    userId,
+    { messageLimit: MAX_LIMIT * 1000 },
+    clearedAtOverride,
+  ).items;
+
+  return visible.length > 0 ? visible[visible.length - 1] : null;
+};
+
+const toSessionResponse = (conversation, session) => ({
+  id: session._id.toString(),
+  conversationId: conversation._id.toString(),
+  createdBy: session.createdBy.toString(),
+  title: session.title,
+  messageCount: session.messageCount,
+  lastMessageAt: session.lastMessageAt,
+  lastMessageId: session.lastMessageId ? session.lastMessageId.toString() : null,
+  createdAt: session.createdAt,
+  updatedAt: session.updatedAt,
+});
+
+const toMessageResponse = (message, currentUserId, conversation = null) => {
+  const selfVisibility = getMessageVisibility(message, currentUserId);
+  const otherParticipantState = conversation
+    ? conversation.participantStates.find((state) => !idsEqual(state.userId, currentUserId))
+    : null;
+  const seenAt =
+    otherParticipantState?.lastReadMessageAt &&
+    idsEqual(message.senderId, currentUserId) &&
+    new Date(otherParticipantState.lastReadMessageAt).getTime() >=
+      new Date(message.createdAt).getTime()
+      ? otherParticipantState.lastReadMessageAt
+      : null;
+  const deliveredAt =
+    otherParticipantState?.lastDeliveredMessageAt &&
+    idsEqual(message.senderId, currentUserId) &&
+    new Date(otherParticipantState.lastDeliveredMessageAt).getTime() >=
+      new Date(message.createdAt).getTime()
+      ? otherParticipantState.lastDeliveredMessageAt
+      : null;
+  const isGloballyDeleted = !message.isActive || Boolean(message.deletedForEveryoneAt);
+
+  return {
+    id: message._id.toString(),
+    conversationId: conversation?._id?.toString() || "",
+    sessionId: message.sessionId.toString(),
+    senderId: message.senderId.toString(),
+    type: message.type,
+    text: isGloballyDeleted ? "" : message.text,
+    attachments: isGloballyDeleted ? [] : message.attachments,
+    isActive: selfVisibility?.isActive ?? true,
+    editedAt: message.editedAt,
+    deletedForEveryoneAt: message.deletedForEveryoneAt,
+    deletedForEveryoneBy: message.deletedForEveryoneBy
+      ? message.deletedForEveryoneBy.toString()
+      : null,
+    deletedForSelfAt: selfVisibility?.deletedForSelfAt || null,
+    deliveryStatus: seenAt ? "seen" : deliveredAt ? "received" : "sent",
+    deliveredAt,
+    seenAt,
+    createdAt: message.createdAt,
+    updatedAt: message.updatedAt,
+  };
+};
+
+const toConversationSummary = (conversation, currentUserId, usersById, visibleLastMessage = null) => {
+  const state = getParticipantState(conversation, currentUserId);
+  const otherParticipantId = conversation.participants.find(
+    (participantId) => !idsEqual(participantId, currentUserId),
+  );
+  const otherParticipant = usersById.get(String(otherParticipantId));
+  const otherParticipantState = otherParticipantId
+    ? getParticipantState(conversation, otherParticipantId)
+    : null;
+
+  return {
+    id: conversation._id.toString(),
+    conversationKey: conversation.conversationKey,
+    participants: conversation.participants.map((participantId) => {
+      const user = usersById.get(String(participantId));
+      return user ? toUserSummary(user) : { id: String(participantId) };
+    }),
+    otherParticipant: otherParticipant
+      ? toUserSummary(otherParticipant)
+      : { id: String(otherParticipantId) },
+    lastMessage: visibleLastMessage
+      ? {
+          messageId: String(visibleLastMessage._id),
+          sessionId: String(visibleLastMessage.sessionId),
+          senderId: String(visibleLastMessage.senderId),
+          type: visibleLastMessage.type,
+          textPreview: buildMessagePreview(visibleLastMessage),
+          createdAt: visibleLastMessage.createdAt,
+        }
+      : null,
+    unreadCount: state?.unreadCount || 0,
+    isVisible: state?.isVisible ?? true,
+    clearedAt: state?.clearedAt || null,
+    isPinned: state?.isPinned ?? false,
+    isMutedMessages: state?.isMutedMessages ?? false,
+    isMutedCalls: state?.isMutedCalls ?? false,
+    otherParticipantLastReadAt: otherParticipantState?.lastReadMessageAt || null,
+    otherParticipantLastDeliveredAt: otherParticipantState?.lastDeliveredMessageAt || null,
+    createdAt: conversation.createdAt,
+    updatedAt: conversation.updatedAt,
+  };
+};
+
+const createConversationSkeleton = (participantIds, conversationKey) => ({
+  conversationKey,
+  participants: participantIds.map((participantId) => new Types.ObjectId(participantId)),
+  participantStates: participantIds.map((participantId) => ({
+    userId: new Types.ObjectId(participantId),
+    isVisible: true,
+    clearedAt: null,
+    unreadCount: 0,
+    lastReadMessageAt: null,
+    lastDeliveredMessageAt: null,
+    isPinned: false,
+    isMutedMessages: false,
+    isMutedCalls: false,
+  })),
+  sessions: [],
+  messages: [],
+});
+
+const ensureConversation = async (currentUserId, otherUserId) => {
+  if (idsEqual(currentUserId, otherUserId)) {
+    throw new Error("You cannot create a conversation with yourself.");
+  }
+
+  const participantIds = [String(currentUserId), String(otherUserId)].sort();
+  const conversationKey = buildConversationKey(participantIds[0], participantIds[1]);
+  let conversation = await Conversation.findOne({ conversationKey });
+
+  if (!conversation) {
+    try {
+      conversation = await Conversation.create(
+        createConversationSkeleton(participantIds, conversationKey),
+      );
+    } catch (error) {
+      if (error.code !== 11000) {
+        throw error;
+      }
+
+      conversation = await Conversation.findOne({ conversationKey });
+    }
+  }
+
+  if (!conversation) {
+    throw new Error("Unable to create conversation.");
+  }
+
+  restoreParticipantState(conversation, currentUserId);
+  await conversation.save();
+  return conversation;
+};
+
+const resolveOtherUser = async (otherUserId) => {
+  const parsedOtherUserId = ensureObjectId(otherUserId, "participant user id");
+  const user = await User.findById(parsedOtherUserId);
+
+  if (!user) {
+    throw new Error("Target user not found.");
+  }
+
+  return user;
+};
+
+const getConversationDocumentForUser = async (currentUser, conversationId) => {
+  const conversation = await Conversation.findById(ensureObjectId(conversationId, "conversation id"));
+
+  if (!conversation) {
+    throw new Error("Conversation not found.");
+  }
+
+  assertConversationParticipant(conversation, currentUser._id);
+  return conversation;
+};
+
+const createSessionDocument = (conversation, currentUserId, title = "") => {
+  const sessionId = new Types.ObjectId();
+
+  conversation.sessions.push({
+    _id: sessionId,
+    createdBy: currentUserId,
+    title: typeof title === "string" ? title.trim() : "",
+    visibility: conversation.participants.map((participantId) => ({
+      userId: participantId,
+      isDeleted: false,
+      deletedAt: null,
+    })),
+    lastMessageAt: null,
+    lastMessageId: null,
+    messageCount: 0,
+  });
+
+  return getSessionSubdoc(conversation, sessionId);
+};
+
+const getActiveSessionForConversation = (conversation, currentUserId) => {
+  const sessions = getVisibleSessionItems(conversation, currentUserId, {
+    sessionLimit: MAX_LIMIT * 1000,
+  }).items;
+
+  return sessions[0] || null;
+};
+
 const restoreSessionVisibilityForAll = (session, participantIds) => {
   participantIds.forEach((participantId) => {
     const visibility = getSessionVisibility(session, participantId);
@@ -346,158 +521,97 @@ const restoreSessionVisibilityForAll = (session, participantIds) => {
   });
 };
 
-const isConversationDocument = (value) =>
-  Boolean(value && typeof value === "object" && value._id && value.participants && value.participantStates);
+const refreshConversationLastMessage = (conversation) => {
+  const visibleCandidates = sortMessagesDesc(
+    conversation.messages.filter((message) => message.isActive !== false),
+  );
+  const latest = visibleCandidates[0] || null;
 
-const ensureConversation = async (currentUserId, otherUserId) => {
-  if (idsEqual(currentUserId, otherUserId)) {
-    throw new Error("You cannot create a conversation with yourself.");
+  if (!latest) {
+    conversation.lastMessage = {
+      messageId: null,
+      sessionId: null,
+      senderId: null,
+      type: "",
+      textPreview: "",
+      createdAt: null,
+    };
+    return;
   }
 
-  const participantIds = [String(currentUserId), String(otherUserId)].sort();
-  const conversationKey = buildConversationKey(participantIds[0], participantIds[1]);
-  let conversation = null;
-
-  try {
-    conversation = await Conversation.findOneAndUpdate(
-      { conversationKey },
-      {
-        $setOnInsert: {
-          conversationKey,
-          participants: participantIds.map((participantId) => new Types.ObjectId(participantId)),
-          participantStates: participantIds.map((participantId) => ({
-            userId: new Types.ObjectId(participantId),
-            isVisible: true,
-            clearedAt: null,
-            unreadCount: 0,
-            lastReadMessageAt: null,
-          })),
-        },
-      },
-      {
-        returnDocument: 'after',
-        upsert: true,
-        setDefaultsOnInsert: true,
-      },
-    );
-  } catch (error) {
-    if (error.code !== 11000) {
-      throw error;
-    }
-
-    conversation = await Conversation.findOne({ conversationKey });
-  }
-
-  if (!conversation) {
-    conversation = await Conversation.create({
-      conversationKey,
-      participants: participantIds.map((participantId) => new Types.ObjectId(participantId)),
-      participantStates: participantIds.map((participantId) => ({
-        userId: new Types.ObjectId(participantId),
-        isVisible: true,
-        clearedAt: null,
-        unreadCount: 0,
-        lastReadMessageAt: null,
-      })),
-    });
-  }
-
-  restoreParticipantState(conversation, currentUserId);
-  await conversation.save();
-
-  return conversation;
-};
-
-const resolveOtherUser = async (otherUserId) => {
-  const parsedOtherUserId = ensureObjectId(otherUserId, "participant user id");
-  const user = await User.findById(parsedOtherUserId);
-
-  if (!user) {
-    throw new Error("Target user not found.");
-  }
-
-  return user;
-};
-
-const getActiveSessionForConversation = async (conversationId, currentUserId) => {
-  const session = await ChatSession.findOne({
-    conversationId,
-    visibility: { $elemMatch: { userId: currentUserId, isDeleted: false } },
-  }).sort({ updatedAt: -1, _id: -1 });
-
-  return session;
-};
-
-const createSessionDocument = async (conversation, currentUserId, title = "") =>
-  ChatSession.create({
-    conversationId: conversation._id,
-    createdBy: currentUserId,
-    title: typeof title === "string" ? title.trim() : "",
-    visibility: conversation.participants.map((participantId) => ({
-      userId: participantId,
-      isDeleted: false,
-      deletedAt: null,
-    })),
-  });
-
-const getVisibleMessageFilter = (userId, clearedAt) => {
-  const filter = {
-    deletedForEveryoneAt: null,
-    visibility: { $elemMatch: { userId, deletedForSelfAt: null } },
+  conversation.lastMessage = {
+    messageId: latest._id,
+    sessionId: latest.sessionId,
+    senderId: latest.senderId,
+    type: latest.type,
+    textPreview: buildMessagePreview(latest),
+    createdAt: latest.createdAt,
   };
-
-  if (clearedAt) {
-    filter.createdAt = { $gt: clearedAt };
-  }
-
-  return filter;
 };
 
-const findLatestVisibleMessage = async (conversation, currentUserId, clearedAtOverride = undefined) => {
-  const participantState = getParticipantState(conversation, currentUserId);
-  const clearedAt = clearedAtOverride === undefined ? participantState?.clearedAt || null : clearedAtOverride;
-  const match = {
-    conversationId: conversation._id,
-    ...getVisibleMessageFilter(currentUserId, clearedAt),
-  };
+const buildNormalizedAttachments = (attachments) =>
+  Array.isArray(attachments)
+    ? attachments
+        .filter((attachment) => attachment && typeof attachment === "object")
+        .map((attachment) => ({
+          kind:
+            attachment.kind === "video" || attachment.kind === "file"
+              ? attachment.kind
+              : "image",
+          url: typeof attachment.url === "string" ? attachment.url.trim() : "",
+          thumbnailUrl:
+            typeof attachment.thumbnailUrl === "string" ? attachment.thumbnailUrl.trim() : "",
+          mimeType: typeof attachment.mimeType === "string" ? attachment.mimeType.trim() : "",
+          fileName: typeof attachment.fileName === "string" ? attachment.fileName.trim() : "",
+          size: Number(attachment.size || 0),
+          width: attachment.width ? Number(attachment.width) : null,
+          height: attachment.height ? Number(attachment.height) : null,
+          duration: attachment.duration ? Number(attachment.duration) : null,
+          publicId: typeof attachment.publicId === "string" ? attachment.publicId.trim() : "",
+          resourceType:
+            typeof attachment.resourceType === "string"
+              ? attachment.resourceType.trim()
+              : "image",
+        }))
+        .filter((attachment) => attachment.url)
+    : [];
 
-  const messages = await Message.aggregate([
-    { $match: match },
-    {
-      $lookup: {
-        from: "chatsessions",
-        localField: "sessionId",
-        foreignField: "_id",
-        as: "session",
-      },
-    },
-    { $unwind: "$session" },
-    {
-      $match: {
-        "session.visibility": {
-          $elemMatch: {
-            userId: currentUserId,
-            isDeleted: false,
-          },
+const loadChatNotificationRecipients = async (participantIds, senderId) => {
+  const recipients = participantIds.filter((participantId) => !idsEqual(participantId, senderId));
+  const settings = await UserSettings.find({
+    userId: { $in: recipients },
+  }).select("userId notifications.messages");
+  const disabledUserIds = new Set(
+    settings
+      .filter((setting) => setting.notifications?.messages === false)
+      .map((setting) => String(setting.userId)),
+  );
+
+  return recipients.filter((participantId) => !disabledUserIds.has(String(participantId)));
+};
+
+const sendChatPushNotifications = async (conversation, senderUser, message) => {
+  const recipients = await loadChatNotificationRecipients(conversation.participants, senderUser._id);
+  const preview = buildMessagePreview(message) || "New message";
+
+  await Promise.all(
+    recipients.map(async (recipientId) => {
+      const result = await sendPushToUser({
+        userId: recipientId,
+        title: senderUser.displayName || senderUser.email || "New message",
+        body: preview,
+        data: {
+          type: "chat_message",
+          conversationId: conversation._id.toString(),
+          senderId: senderUser._id.toString(),
         },
-      },
-    },
-    { $sort: { createdAt: -1, _id: -1 } },
-    { $limit: 1 },
-  ]);
+      });
 
-  return messages[0] || null;
-};
-
-const getConversationDocumentForUser = async (currentUser, conversationId) => {
-  const conversation = await Conversation.findById(ensureObjectId(conversationId, "conversation id"));
-
-  if (!conversation) {
-    throw new Error("Conversation not found.");
-  }
-
-  assertConversationParticipant(conversation, currentUser._id);
-  return conversation;
+      if (!result.success && result.reason !== "firebase_not_configured") {
+        console.warn("Push notification failed (chat):", result.message || result.reason);
+      }
+    }),
+  );
 };
 
 export const listChatUsers = async (currentUser, query = {}) => {
@@ -537,7 +651,7 @@ export const listChatUsers = async (currentUser, query = {}) => {
 export const getConversationSummaryForUser = async (currentUser, conversationId) => {
   const conversation = await getConversationDocumentForUser(currentUser, conversationId);
   const usersById = await loadParticipantUsers(conversation.participants);
-  const visibleLastMessage = await findLatestVisibleMessage(conversation, currentUser._id);
+  const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
 
   return toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage);
 };
@@ -546,53 +660,87 @@ export const startConversation = async (currentUser, participantUserId) => {
   const otherUser = await resolveOtherUser(participantUserId);
   const conversation = await ensureConversation(currentUser._id, otherUser._id);
   const usersById = await loadParticipantUsers(conversation.participants);
-  const visibleLastMessage = await findLatestVisibleMessage(conversation, currentUser._id);
+  const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
 
   return toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage);
 };
 
 export const listConversations = async (currentUser, query = {}) => {
   const limit = clampLimit(query.limit, DEFAULT_CONVERSATION_LIMIT);
-  const cursorFilter = await applyConversationCursor(query.cursor);
-
-  const filter = {
+  const allVisible = await Conversation.find({
     participantStates: {
       $elemMatch: {
         userId: currentUser._id,
         isVisible: true,
       },
     },
-  };
+  }).sort({ updatedAt: -1, _id: -1 });
 
-  if (cursorFilter) {
-    Object.assign(filter, cursorFilter);
+  let cursorIndex = 0;
+  if (query.cursor) {
+    cursorIndex = allVisible.findIndex((conversation) => idsEqual(conversation._id, query.cursor));
+    if (cursorIndex === -1) {
+      throw new Error("Invalid conversation cursor.");
+    }
+    cursorIndex += 1;
   }
 
-  const conversations = await Conversation.find(filter)
-    .sort({ updatedAt: -1, _id: -1 })
-    .limit(limit + 1);
-
-  const hasMore = conversations.length > limit;
-  const pageItems = hasMore ? conversations.slice(0, limit) : conversations;
+  const pageItems = allVisible.slice(cursorIndex, cursorIndex + limit);
+  const nextCursorSource = allVisible[cursorIndex + limit];
   const participantIds = [...new Set(pageItems.flatMap((conversation) => conversation.participants.map(String)))];
-  const [usersById, visibleMessages] = await Promise.all([
-    loadParticipantUsers(participantIds),
-    Promise.all(
-      pageItems.map((conversation) => findLatestVisibleMessage(conversation, currentUser._id)),
-    ),
-  ]);
+  const usersById = await loadParticipantUsers(participantIds);
 
   return {
-    items: pageItems.map((conversation, index) =>
-      toConversationSummary(conversation, currentUser._id, usersById, visibleMessages[index]),
+    items: pageItems.map((conversation) =>
+      toConversationSummary(
+        conversation,
+        currentUser._id,
+        usersById,
+        findLatestVisibleMessage(conversation, currentUser._id),
+      ),
     ),
-    nextCursor: hasMore ? pageItems[pageItems.length - 1]._id.toString() : null,
+    nextCursor: nextCursorSource ? nextCursorSource._id.toString() : null,
+  };
+};
+
+export const listSessionsForConversation = async (currentUser, conversationOrId, query = {}) => {
+  const conversation = isConversationDocument(conversationOrId)
+    ? conversationOrId
+    : await getConversationDocumentForUser(currentUser, conversationOrId);
+
+  const result = getVisibleSessionItems(conversation, currentUser._id, query);
+
+  return {
+    items: result.items.map((session) => toSessionResponse(conversation, session)),
+    nextCursor: result.nextCursor,
+  };
+};
+
+export const listMessagesForConversation = async (
+  currentUser,
+  conversationOrId,
+  query = {},
+  clearedAtOverride = undefined,
+) => {
+  const conversation = isConversationDocument(conversationOrId)
+    ? conversationOrId
+    : await getConversationDocumentForUser(currentUser, conversationOrId);
+
+  const result = getVisibleMessagesForUser(
+    conversation,
+    currentUser._id,
+    query,
+    clearedAtOverride,
+  );
+
+  return {
+    items: result.items.map((message) => toMessageResponse(message, currentUser._id, conversation)),
+    nextCursor: result.nextCursor,
   };
 };
 
 export const openConversation = async (currentUser, conversationId, query = {}) => {
   const conversation = await getConversationDocumentForUser(currentUser, conversationId);
-
   const participantState = getParticipantState(conversation, currentUser._id);
   const clearedAt = participantState?.clearedAt || null;
   const previousReadAt = participantState?.lastReadMessageAt || null;
@@ -609,12 +757,12 @@ export const openConversation = async (currentUser, conversationId, query = {}) 
   });
   await conversation.save();
 
-  const [usersById, sessionsResult, messagesResult, visibleLastMessage] = await Promise.all([
+  const [usersById, sessionsResult, messagesResult] = await Promise.all([
     loadParticipantUsers(conversation.participants),
     listSessionsForConversation(currentUser, conversation, query),
     listMessagesForConversation(currentUser, conversation, query, clearedAt),
-    findLatestVisibleMessage(conversation, currentUser._id, clearedAt),
   ]);
+  const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id, clearedAt);
 
   return {
     conversation: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
@@ -649,7 +797,7 @@ export const markConversationAsRead = async (currentUser, conversationId, readAt
   await conversation.save();
 
   const usersById = await loadParticipantUsers(conversation.participants);
-  const visibleLastMessage = await findLatestVisibleMessage(conversation, currentUser._id);
+  const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
 
   return {
     conversation,
@@ -665,183 +813,35 @@ export const markConversationAsDelivered = async (
   deliveredAt = new Date(),
 ) => {
   const conversation = await getConversationDocumentForUser(currentUser, conversationId);
-  const didUpdate = updateParticipantDeliveryState(
-    conversation,
-    currentUser._id,
-    deliveredAt,
-  );
+  const didUpdate = updateParticipantDeliveryState(conversation, currentUser._id, deliveredAt);
 
-  if (!didUpdate) {
-    const usersById = await loadParticipantUsers(conversation.participants);
-    const visibleLastMessage = await findLatestVisibleMessage(conversation, currentUser._id);
-
-    return {
-      conversation,
-      summary: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
-      updated: false,
-      lastDeliveredAt: conversation.participantStates.find((state) =>
-        idsEqual(state.userId, currentUser._id),
-      )?.lastDeliveredMessageAt || null,
-    };
+  if (didUpdate) {
+    await conversation.save();
   }
 
-  await conversation.save();
-
   const usersById = await loadParticipantUsers(conversation.participants);
-  const visibleLastMessage = await findLatestVisibleMessage(conversation, currentUser._id);
+  const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
 
   return {
     conversation,
     summary: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
-    updated: true,
-    lastDeliveredAt: deliveredAt,
-  };
-};
-
-export const listSessionsForConversation = async (currentUser, conversationOrId, query = {}) => {
-  const conversation = isConversationDocument(conversationOrId)
-    ? conversationOrId
-    : await Conversation.findById(conversationOrId);
-  const conversationId = conversation?._id || ensureObjectId(conversationOrId, "conversation id");
-  const limit = clampLimit(query.sessionLimit, DEFAULT_SESSION_LIMIT);
-  const cursorFilter = await applySessionCursor(query.sessionCursor);
-
-  const filter = {
-    conversationId,
-    visibility: { $elemMatch: { userId: currentUser._id, isDeleted: false } },
-  };
-
-  if (cursorFilter) {
-    Object.assign(filter, cursorFilter);
-  }
-
-  const sessions = await ChatSession.find(filter)
-    .sort({ updatedAt: -1, _id: -1 })
-    .limit(limit + 1);
-
-  const hasMore = sessions.length > limit;
-  const pageItems = hasMore ? sessions.slice(0, limit) : sessions;
-
-  return {
-    items: pageItems.map(toSessionResponse),
-    nextCursor: hasMore ? pageItems[pageItems.length - 1]._id.toString() : null,
-  };
-};
-
-export const listMessagesForConversation = async (
-  currentUser,
-  conversationOrId,
-  query = {},
-  clearedAtOverride = undefined,
-) => {
-  const conversation = isConversationDocument(conversationOrId)
-    ? conversationOrId
-    : await Conversation.findById(conversationOrId);
-
-  if (!conversation) {
-    throw new Error("Conversation not found.");
-  }
-
-  const participantState = getParticipantState(conversation, currentUser._id);
-  const clearedAt = clearedAtOverride === undefined ? participantState?.clearedAt || null : clearedAtOverride;
-  const limit = clampLimit(query.messageLimit, DEFAULT_MESSAGE_LIMIT);
-  const cursorFilter = await applyMessageCursor(query.messageCursor);
-  const filter = {
-    conversationId: conversation._id,
-    ...getVisibleMessageFilter(currentUser._id, clearedAt),
-  };
-
-  if (query.sessionId) {
-    filter.sessionId = ensureObjectId(query.sessionId, "session id");
-  }
-
-  if (cursorFilter) {
-    Object.assign(filter, cursorFilter);
-  }
-
-  const messages = await Message.aggregate([
-    { $match: filter },
-    {
-      $lookup: {
-        from: "chatsessions",
-        localField: "sessionId",
-        foreignField: "_id",
-        as: "session",
-      },
-    },
-    { $unwind: "$session" },
-    {
-      $match: {
-        "session.visibility": {
-          $elemMatch: {
-            userId: currentUser._id,
-            isDeleted: false,
-          },
-        },
-      },
-    },
-    { $sort: { createdAt: -1, _id: -1 } },
-    { $limit: limit + 1 },
-  ]);
-
-  const hasMore = messages.length > limit;
-  const pageItems = hasMore ? messages.slice(0, limit) : messages;
-
-  return {
-    items: pageItems
-      .map((message) => toMessageResponse(message, currentUser._id, conversation))
-      .reverse(),
-    nextCursor: hasMore ? pageItems[pageItems.length - 1]._id.toString() : null,
+    updated: didUpdate,
+    lastDeliveredAt:
+      getParticipantState(conversation, currentUser._id)?.lastDeliveredMessageAt || null,
   };
 };
 
 export const createSession = async (currentUser, conversationId, payload = {}) => {
   const conversation = await getConversationDocumentForUser(currentUser, conversationId);
-
-  const session = await createSessionDocument(conversation, currentUser._id, payload.title);
-  return toSessionResponse(session);
+  const session = createSessionDocument(conversation, currentUser._id, payload.title);
+  await conversation.save();
+  return toSessionResponse(conversation, session);
 };
 
 export const sendMessage = async (currentUser, conversationId, payload = {}) => {
   const conversation = await getConversationDocumentForUser(currentUser, conversationId);
-
   const text = normalizeMessageText(payload.text);
-  const attachments = Array.isArray(payload.attachments)
-    ? payload.attachments
-        .filter((attachment) => attachment && typeof attachment === "object")
-        .map((attachment) => ({
-          kind:
-            attachment.kind === "video" || attachment.kind === "file"
-              ? attachment.kind
-              : "image",
-          url: typeof attachment.url === "string" ? attachment.url.trim() : "",
-          thumbnailUrl:
-            typeof attachment.thumbnailUrl === "string"
-              ? attachment.thumbnailUrl.trim()
-              : "",
-          mimeType:
-            typeof attachment.mimeType === "string"
-              ? attachment.mimeType.trim()
-              : "",
-          fileName:
-            typeof attachment.fileName === "string"
-              ? attachment.fileName.trim()
-              : "",
-          size: Number(attachment.size || 0),
-          width: attachment.width ? Number(attachment.width) : null,
-          height: attachment.height ? Number(attachment.height) : null,
-          duration: attachment.duration ? Number(attachment.duration) : null,
-          publicId:
-            typeof attachment.publicId === "string"
-              ? attachment.publicId.trim()
-              : "",
-          resourceType:
-            typeof attachment.resourceType === "string"
-              ? attachment.resourceType.trim()
-              : "image",
-        }))
-        .filter((attachment) => attachment.url)
-    : [];
+  const attachments = buildNormalizedAttachments(payload.attachments);
   const isEmojiMessage =
     payload.type === "emoji" ||
     (typeof payload.text === "string" &&
@@ -869,48 +869,42 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
   let session = null;
 
   if (payload.sessionId) {
-    session = await ChatSession.findById(ensureObjectId(payload.sessionId, "session id"));
+    session = getSessionSubdoc(conversation, ensureObjectId(payload.sessionId, "session id"));
 
-    if (!session || !idsEqual(session.conversationId, conversation._id)) {
+    if (!session) {
       throw new Error("Session not found for this conversation.");
     }
   } else {
-    session = await getActiveSessionForConversation(conversation._id, currentUser._id);
+    session = getActiveSessionForConversation(conversation, currentUser._id);
   }
 
   if (!session) {
-    session = await createSessionDocument(conversation, currentUser._id, payload.sessionTitle);
+    session = createSessionDocument(conversation, currentUser._id, payload.sessionTitle);
   }
 
   restoreSessionVisibilityForAll(session, conversation.participants);
 
-  const message = await Message.create({
-    conversationId: conversation._id,
+  const messageId = new Types.ObjectId();
+  conversation.messages.push({
+    _id: messageId,
     sessionId: session._id,
     senderId: currentUser._id,
     type,
     text,
     normalizedText: text.toLowerCase(),
     attachments,
+    isActive: true,
     visibility: conversation.participants.map((participantId) => ({
       userId: participantId,
+      isActive: true,
       deletedForSelfAt: null,
     })),
   });
 
+  const message = getMessageSubdoc(conversation, messageId);
   session.lastMessageAt = message.createdAt;
   session.lastMessageId = message._id;
   session.messageCount += 1;
-  await session.save();
-
-  conversation.lastMessage = {
-    messageId: message._id,
-    sessionId: session._id,
-    senderId: currentUser._id,
-    type: message.type,
-    textPreview: buildMessagePreview(message),
-    createdAt: message.createdAt,
-  };
 
   conversation.participantStates.forEach((state) => {
     state.isVisible = true;
@@ -925,18 +919,26 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
     state.unreadCount += 1;
   });
 
+  refreshConversationLastMessage(conversation);
   await conversation.save();
+  await sendChatPushNotifications(conversation, currentUser, message);
 
   return {
-    session: toSessionResponse(session),
+    session: toSessionResponse(conversation, session),
     message: toMessageResponse(message, currentUser._id, conversation),
   };
 };
 
 export const editMessage = async (currentUser, messageId, payload = {}) => {
-  const message = await Message.findById(ensureObjectId(messageId, "message id"));
+  const conversation = await Conversation.findOne({ "messages._id": ensureObjectId(messageId, "message id") });
 
-  if (!message) {
+  if (!conversation) {
+    throw new Error("Message not found.");
+  }
+
+  const message = getMessageSubdoc(conversation, messageId);
+
+  if (!message || !message.isActive) {
     throw new Error("Message not found.");
   }
 
@@ -957,104 +959,162 @@ export const editMessage = async (currentUser, messageId, payload = {}) => {
   message.text = nextText;
   message.normalizedText = nextText.toLowerCase();
   message.editedAt = new Date();
-  await message.save();
 
-  const conversation = await Conversation.findById(message.conversationId);
-
-  if (conversation && idsEqual(conversation.lastMessage?.messageId, message._id)) {
+  if (idsEqual(conversation.lastMessage?.messageId, message._id)) {
     conversation.lastMessage.textPreview = buildMessagePreview(message);
-    await conversation.save();
   }
 
+  await conversation.save();
   return toMessageResponse(message, currentUser._id, conversation);
 };
 
-export const deleteMessageForSelf = async (currentUser, messageId) => {
-  const message = await Message.findById(ensureObjectId(messageId, "message id"));
-
-  if (!message) {
-    throw new Error("Message not found.");
-  }
-
-  const conversation = await Conversation.findById(message.conversationId);
-
-  if (!conversation) {
-    throw new Error("Conversation not found.");
-  }
-
-  assertConversationParticipant(conversation, currentUser._id);
-
-  let visibility = getMessageVisibility(message, currentUser._id);
+const applyDeleteForSelf = (message, userId) => {
+  let visibility = getMessageVisibility(message, userId);
 
   if (!visibility) {
     message.visibility.push({
-      userId: currentUser._id,
+      userId,
+      isActive: false,
       deletedForSelfAt: new Date(),
     });
+    visibility = getMessageVisibility(message, userId);
   } else {
+    visibility.isActive = false;
     visibility.deletedForSelfAt = new Date();
   }
 
-  await message.save();
+  return visibility.deletedForSelfAt;
+};
+
+const hideAllConversationMessagesForSelf = (conversation, userId, deletedAt = new Date()) => {
+  conversation.messages.forEach((message) => {
+    let visibility = getMessageVisibility(message, userId);
+
+    if (!visibility) {
+      message.visibility.push({
+        userId,
+        isActive: false,
+        deletedForSelfAt: deletedAt,
+      });
+      return;
+    }
+
+    visibility.isActive = false;
+    visibility.deletedForSelfAt = deletedAt;
+  });
+};
+
+const applyDeleteForEveryone = (message, currentUserId) => {
+  message.isActive = false;
+  message.deletedForEveryoneAt = new Date();
+  message.deletedForEveryoneBy = currentUserId;
+  message.text = "";
+  message.normalizedText = "";
+  message.attachments = [];
+};
+
+export const deleteMessages = async (currentUser, conversationId, payload = {}) => {
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
+  const rawIds = Array.isArray(payload.messageIds) ? payload.messageIds : [];
+
+  if (rawIds.length === 0) {
+    throw new Error("At least one message id is required.");
+  }
+
+  const uniqueIds = [...new Set(rawIds.map((value) => String(ensureObjectId(value, "message id"))))];
+  const selectedMessages = uniqueIds
+    .map((messageId) => getMessageSubdoc(conversation, messageId))
+    .filter(Boolean);
+
+  if (selectedMessages.length !== uniqueIds.length) {
+    throw new Error("One or more selected messages were not found.");
+  }
+
+  const scope = payload.scope === "everyone" ? "everyone" : "self";
+
+  if (scope === "everyone" && selectedMessages.some((message) => !idsEqual(message.senderId, currentUser._id))) {
+    throw new Error(
+      "Delete for everyone is only available when all selected messages were sent by you.",
+    );
+  }
+
+  const touchedMessages = [];
+
+  selectedMessages.forEach((message) => {
+    if (scope === "everyone") {
+      applyDeleteForEveryone(message, currentUser._id);
+    } else {
+      applyDeleteForSelf(message, currentUser._id);
+    }
+
+    touchedMessages.push(toMessageResponse(message, currentUser._id, conversation));
+  });
+
+  refreshConversationLastMessage(conversation);
+  await conversation.save();
 
   return {
+    conversationId: conversation._id.toString(),
+    scope,
+    messageIds: touchedMessages.map((message) => message.id),
+    messages: touchedMessages,
+  };
+};
+
+export const deleteMessageForSelf = async (currentUser, messageId) => {
+  const conversation = await Conversation.findOne({ "messages._id": ensureObjectId(messageId, "message id") });
+
+  if (!conversation) {
+    throw new Error("Message not found.");
+  }
+
+  assertConversationParticipant(conversation, currentUser._id);
+  const message = getMessageSubdoc(conversation, messageId);
+  const deletedForSelfAt = applyDeleteForSelf(message, currentUser._id);
+  refreshConversationLastMessage(conversation);
+  await conversation.save();
+
+  return {
+    conversationId: conversation._id.toString(),
     messageId: message._id.toString(),
-    deletedForSelfAt: getMessageVisibility(message, currentUser._id)?.deletedForSelfAt || null,
+    deletedForSelfAt,
   };
 };
 
 export const deleteMessageForEveryone = async (currentUser, messageId) => {
-  const message = await Message.findById(ensureObjectId(messageId, "message id"));
+  const conversation = await Conversation.findOne({ "messages._id": ensureObjectId(messageId, "message id") });
 
-  if (!message) {
+  if (!conversation) {
     throw new Error("Message not found.");
   }
 
-  const conversation = await Conversation.findById(message.conversationId);
-
-  if (!conversation) {
-    throw new Error("Conversation not found.");
-  }
-
   assertConversationParticipant(conversation, currentUser._id);
+  const message = getMessageSubdoc(conversation, messageId);
 
   if (!idsEqual(message.senderId, currentUser._id)) {
     throw new Error("Only the sender can delete this message for everyone.");
   }
 
-  message.deletedForEveryoneAt = new Date();
-  message.deletedForEveryoneBy = currentUser._id;
-  message.text = "";
-  message.normalizedText = "";
-  message.attachments = [];
-  await message.save();
-
-  if (conversation && idsEqual(conversation.lastMessage?.messageId, message._id)) {
-    conversation.lastMessage.textPreview = "Message deleted";
-    await conversation.save();
-  }
+  applyDeleteForEveryone(message, currentUser._id);
+  refreshConversationLastMessage(conversation);
+  await conversation.save();
 
   return {
+    conversationId: conversation._id.toString(),
     messageId: message._id.toString(),
     deletedForEveryoneAt: message.deletedForEveryoneAt,
   };
 };
 
 export const deleteSessionForSelf = async (currentUser, sessionId) => {
-  const session = await ChatSession.findById(ensureObjectId(sessionId, "session id"));
+  const conversation = await Conversation.findOne({ "sessions._id": ensureObjectId(sessionId, "session id") });
 
-  if (!session) {
+  if (!conversation) {
     throw new Error("Session not found.");
   }
 
-  const conversation = await Conversation.findById(session.conversationId);
-
-  if (!conversation) {
-    throw new Error("Conversation not found.");
-  }
-
   assertConversationParticipant(conversation, currentUser._id);
-
+  const session = getSessionSubdoc(conversation, sessionId);
   let visibility = getSessionVisibility(session, currentUser._id);
 
   if (!visibility) {
@@ -1063,43 +1123,63 @@ export const deleteSessionForSelf = async (currentUser, sessionId) => {
       isDeleted: true,
       deletedAt: new Date(),
     });
+    visibility = getSessionVisibility(session, currentUser._id);
   } else {
     visibility.isDeleted = true;
     visibility.deletedAt = new Date();
   }
 
-  await session.save();
+  await conversation.save();
 
   return {
     sessionId: session._id.toString(),
-    deletedAt: getSessionVisibility(session, currentUser._id)?.deletedAt || null,
+    deletedAt: visibility.deletedAt,
   };
 };
 
 export const clearConversationForSelf = async (currentUser, conversationId) => {
-  const conversation = await Conversation.findById(ensureObjectId(conversationId, "conversation id"));
-
-  if (!conversation) {
-    throw new Error("Conversation not found.");
-  }
-
-  assertConversationParticipant(conversation, currentUser._id);
-
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
   const participantState = getParticipantState(conversation, currentUser._id);
 
   if (!participantState) {
     throw new Error("Conversation state not found for current user.");
   }
 
-  participantState.isVisible = false;
-  participantState.clearedAt = new Date();
+  const clearedAt = new Date();
+  hideAllConversationMessagesForSelf(conversation, currentUser._id, clearedAt);
+  participantState.isVisible = true;
+  participantState.clearedAt = clearedAt;
   participantState.unreadCount = 0;
-  participantState.lastReadMessageAt = participantState.clearedAt;
+  participantState.lastReadMessageAt = clearedAt;
+  participantState.lastDeliveredMessageAt = clearedAt;
   await conversation.save();
 
   return {
     conversationId: conversation._id.toString(),
     clearedAt: participantState.clearedAt,
+  };
+};
+
+export const deleteConversationForSelf = async (currentUser, conversationId) => {
+  const conversation = await getConversationDocumentForUser(currentUser, conversationId);
+  const participantState = getParticipantState(conversation, currentUser._id);
+
+  if (!participantState) {
+    throw new Error("Conversation state not found for current user.");
+  }
+
+  const deletedAt = new Date();
+  hideAllConversationMessagesForSelf(conversation, currentUser._id, deletedAt);
+  participantState.isVisible = false;
+  participantState.clearedAt = deletedAt;
+  participantState.unreadCount = 0;
+  participantState.lastReadMessageAt = deletedAt;
+  participantState.lastDeliveredMessageAt = deletedAt;
+  await conversation.save();
+
+  return {
+    conversationId: conversation._id.toString(),
+    deletedAt,
   };
 };
 
@@ -1128,19 +1208,16 @@ export const muteConversationForSelf = async (currentUser, conversationId, type)
     throw new Error("Conversation state not found.");
   }
 
-  if (type === "messages") {
-    participantState.isMutedMessages = !participantState.isMutedMessages;
-  } else if (type === "calls") {
-    participantState.isMutedCalls = !participantState.isMutedCalls;
-  } else {
+  if (type !== "messages") {
     throw new Error("Invalid mute type.");
   }
+
+  participantState.isMutedMessages = !participantState.isMutedMessages;
 
   await conversation.save();
 
   return {
     conversationId: conversation._id.toString(),
     isMutedMessages: participantState.isMutedMessages,
-    isMutedCalls: participantState.isMutedCalls,
   };
 };

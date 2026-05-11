@@ -129,7 +129,7 @@ export const getProfileByIdentifier = async (identifier) => {
 export const getProfileById = async (userId) => {
   const normalizedUserId = typeof userId === "string" ? userId.trim() : "";
 
-  if (!normalizedUserId) {
+  if (!normalizedUserId || !mongoose.Types.ObjectId.isValid(normalizedUserId)) {
     return null;
   }
 

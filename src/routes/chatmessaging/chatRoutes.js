@@ -2,7 +2,9 @@ import {Router} from "express";
 import {
   clearConversationController,
   createSessionController,
+  deleteConversationController,
   deleteMessageForEveryoneController,
+  deleteMessagesController,
   deleteMessageForSelfController,
   deleteSessionController,
   editMessageController,
@@ -37,9 +39,11 @@ chatRouter.post(
 chatRouter.post("/conversations/:conversationId/pin", pinConversationController);
 chatRouter.post("/conversations/:conversationId/mute", muteConversationController);
 chatRouter.delete("/conversations/:conversationId/clear", clearConversationController);
+chatRouter.delete("/conversations/:conversationId/delete", deleteConversationController);
 chatRouter.put("/messages/:messageId", editMessageController);
 chatRouter.delete("/messages/:messageId", deleteMessageForSelfController);
 chatRouter.delete("/messages/:messageId/everyone", deleteMessageForEveryoneController);
+chatRouter.post("/conversations/:conversationId/messages/delete", deleteMessagesController);
 chatRouter.delete("/sessions/:sessionId", deleteSessionController);
 
 export default chatRouter;
