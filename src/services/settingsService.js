@@ -64,7 +64,7 @@ const ensureUser = async (authUser) => {
   const user = await User.findOneAndUpdate(
     { firebaseUid: authUser.uid },
     { $setOnInsert: getUserSeedFromFirebaseAuth(authUser) },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
+    { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
   );
 
   return user;
@@ -74,7 +74,7 @@ const ensureSettings = async (userId) => {
   const settings = await UserSettings.findOneAndUpdate(
     { userId },
     { $setOnInsert: { userId } },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
+    { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
   );
 
   return settings;
@@ -964,7 +964,7 @@ export const logoutFromAllSessions = async (authUser) => {
   const user = await User.findOneAndUpdate(
     { firebaseUid: authUser.uid },
     { $set: { fcmToken: "" } },
-    { new: true },
+    { returnDocument: 'after' },
   );
 
   await revokeFirebaseRefreshTokens(authUser.uid);
