@@ -83,6 +83,9 @@ export const updateMyProfile = async (req, res) => {
   }
 };
 
+export const getProfileByIdForViewer = async (req, res) => {
+  try {
+    const profile = await getProfileById(req.params?.userId || "");
 export const getUserProfile = async (req, res) => {
   try {
     const profile = await getProfileByIdentifier(req.params?.identifier);
