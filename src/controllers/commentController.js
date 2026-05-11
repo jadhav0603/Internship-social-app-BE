@@ -1,7 +1,6 @@
 import {
   createComment,
   deleteComment,
-  hideComment,
   listCommentReplies,
   listPostComments,
   pinComment,
@@ -151,20 +150,3 @@ export const pinCommentController = async (req, res) => {
   }
 };
 
-export const hideCommentController = async (req, res) => {
-  try {
-    const comment = await hideComment({
-      commentId: req.params.commentId,
-      currentUser: req.currentUser,
-      isHidden: req.validated?.isHidden ?? req.body?.isHidden,
-      reason: req.validated?.reason ?? req.body?.reason,
-    });
-
-    return sendSuccess(res, {
-      message: "Comment visibility updated successfully.",
-      data: { comment },
-    });
-  } catch (error) {
-    return sendError(res, error, "Unable to update comment visibility.");
-  }
-};

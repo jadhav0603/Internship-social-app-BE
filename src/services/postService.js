@@ -1,11 +1,16 @@
+import mongoose from "mongoose";
 import Post from "../models/postModel.js";
 import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
+import Bookmark from "../models/bookmarkModel.js";
+import Like from "../models/reactionModel.js";
 import env from "../config/env.js";
 
 const MAX_CAPTION_LENGTH = 500;
 const MAX_LOCATION_LENGTH = 120;
+const DEFAULT_RESULTS_LIMIT = 10;
+const MAX_RESULTS_LIMIT = 25;
 const SUPPORTED_RESOURCE_TYPES = new Set(["image", "video"]);
 const SUPPORTED_POST_TYPES = new Set(["text", "image", "video"]);
 const SUPPORTED_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
@@ -16,6 +21,7 @@ const DEFAULT_TEXT_POST_STYLE = {
 const HEX_COLOR_PATTERN = /^#([0-9a-f]{6})$/i;
 
 const normalizeText = (value = "") => String(value).trim();
+const escapeRegex = (value = "") => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const normalizeHashtag = (value = "") => {
   const normalizedValue = normalizeText(value).replace(/^#+/, "").toLowerCase();
 
@@ -24,6 +30,16 @@ const normalizeHashtag = (value = "") => {
   }
 
   return `#${normalizedValue.replace(/[^a-z0-9_]+/g, "")}`;
+};
+
+const parsePositiveInteger = (value, fallback) => {
+  const parsedValue = Number.parseInt(value, 10);
+
+  if (!Number.isFinite(parsedValue) || parsedValue < 1) {
+    return fallback;
+  }
+
+  return parsedValue;
 };
 
 const extractHashtagsFromCaption = (caption = "") =>
@@ -203,6 +219,142 @@ const normalizePostType = (value = "", media = null) => {
   return postType;
 };
 
+const buildCursorQuery = (cursor) => {
+  const normalizedCursor = normalizeText(cursor);
+
+  if (!normalizedCursor) {
+    return null;
+  }
+
+  const [cursorTime, cursorId] = normalizedCursor.split("_");
+
+  if (!cursorTime || !cursorId) {
+    return null;
+  }
+
+  const createdAt = new Date(cursorTime);
+
+  if (Number.isNaN(createdAt.getTime())) {
+    return null;
+  }
+
+  return {
+    $or: [
+      { createdAt: { $lt: createdAt } },
+      {
+        createdAt,
+        _id: { $lt: cursorId },
+      },
+    ],
+  };
+};
+
+const buildNextCursor = (posts, hasMore) => {
+  if (!hasMore || posts.length === 0) {
+    return null;
+  }
+
+  const lastPost = posts[posts.length - 1];
+  return `${lastPost.createdAt.toISOString()}_${lastPost._id}`;
+};
+
+const buildPostListingQuery = async ({ authorId, location, tag }) => {
+  const query = {
+    isActive: true,
+  };
+  const normalizedAuthorId = normalizeText(authorId);
+  const normalizedLocation = normalizeText(location);
+  const normalizedTag = normalizeHashtag(tag);
+
+  if (normalizedAuthorId) {
+    const authorFilters = [{ userId: normalizedAuthorId }, { firebaseUid: normalizedAuthorId }];
+
+    if (mongoose.Types.ObjectId.isValid(normalizedAuthorId)) {
+      authorFilters.push({ author: normalizedAuthorId });
+
+      const author = await User.findById(normalizedAuthorId).select({ firebaseUid: 1 }).lean();
+
+      if (author?.firebaseUid) {
+        authorFilters.push({ firebaseUid: author.firebaseUid });
+      }
+    }
+
+    query.$or = authorFilters;
+  }
+
+  if (normalizedTag) {
+    query.hashtags = normalizedTag;
+  }
+
+  if (normalizedLocation) {
+    query.location = new RegExp(`^${escapeRegex(normalizedLocation)}$`, "i");
+  }
+
+  return query;
+};
+
+const getSelectedPostForListing = async (postId, query) => {
+  const normalizedPostId = normalizeText(postId);
+
+  if (!normalizedPostId || !mongoose.Types.ObjectId.isValid(normalizedPostId)) {
+    return null;
+  }
+
+  return Post.findOne({
+    ...query,
+    _id: normalizedPostId,
+  }).populate("author");
+};
+
+const getPostListingPage = async ({
+  cursor,
+  limit,
+  postId,
+  query,
+}) => {
+  const cursorQuery = buildCursorQuery(cursor);
+  const baseQuery = cursorQuery
+    ? {
+        $and: [query, cursorQuery],
+      }
+    : query;
+
+  if (cursorQuery) {
+    const records = await Post.find(baseQuery)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(limit + 1)
+      .populate("author");
+    const hasMore = records.length > limit;
+    const results = hasMore ? records.slice(0, limit) : records;
+
+    return {
+      posts: results,
+      nextCursor: buildNextCursor(results, hasMore),
+    };
+  }
+
+  const selectedPost = await getSelectedPostForListing(postId, query);
+  const remainingLimit = selectedPost ? Math.max(limit - 1, 0) : limit;
+  const listingQuery = selectedPost
+    ? {
+        ...query,
+        _id: { $ne: selectedPost._id },
+      }
+    : query;
+  const records = await Post.find(listingQuery)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(remainingLimit + 1)
+    .populate("author");
+  const hasMore = records.length > remainingLimit;
+  const nextRecords = hasMore ? records.slice(0, remainingLimit) : records;
+  const results = selectedPost ? [selectedPost, ...nextRecords] : nextRecords;
+
+  return {
+    posts: results,
+    nextCursor: buildNextCursor(nextRecords, hasMore),
+  };
+};
+
 const toPostResponse = (post, user) => {
   const hasMediaObject = Boolean(post.media?.resourceType && post.media?.secureUrl);
   const postType = inferStoredPostType(post);
@@ -303,7 +455,23 @@ export const getPostsByFirebaseUid = async (firebaseUid) => {
 
   const posts = await Post.find({ $or: filters }).sort({ createdAt: -1 });
 
-  return posts.map((post) => toPostResponse(post, author));
+  let bookmarkedPostIds = new Set();
+  let likedPostIds = new Set();
+  if (author?._id) {
+    const postIds = posts.map(p => p._id);
+    const bookmarks = await Bookmark.find({ userId: author._id, postId: { $in: postIds } }).select("postId");
+    bookmarkedPostIds = new Set(bookmarks.map(b => b.postId.toString()));
+
+    const likes = await Like.find({ userId: author._id, targetType: "post", targetId: { $in: postIds } }).select("targetId");
+    likedPostIds = new Set(likes.map(l => l.targetId.toString()));
+  }
+
+  return posts.map((post) => {
+    const response = toPostResponse(post, author);
+    response.isBookmarked = bookmarkedPostIds.has(response.id);
+    response.isLiked = likedPostIds.has(response.id);
+    return response;
+  });
 };
 
 export const createPost = async (firebaseUid, payload = {}) => {
@@ -376,6 +544,8 @@ const buildCursorQuery = (cursor) => {
   if (Number.isNaN(cursorDate.getTime()) || !cursorId) {
     return {};
   }
+export const getFeed = async ({ cursor, limit = 10, firebaseUid }) => {
+  const query = { isActive: true, privacy: "public" };
 
   return {
     $or: [
@@ -587,9 +757,82 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "" }) =>
   const nextCursor = exhausted || results.length === 0
     ? null
     : `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`;
+  let bookmarkedPostIds = new Set();
+  let likedPostIds = new Set();
+  if (firebaseUid) {
+    const user = await User.findOne({ firebaseUid });
+    if (user) {
+      const postIds = results.map(p => p._id);
+      const bookmarks = await Bookmark.find({ userId: user._id, postId: { $in: postIds } }).select("postId");
+      bookmarkedPostIds = new Set(bookmarks.map(b => b.postId.toString()));
+
+      const likes = await Like.find({ userId: user._id, targetType: "post", targetId: { $in: postIds } }).select("targetId");
+      likedPostIds = new Set(likes.map(l => l.targetId.toString()));
+    }
+  }
 
   return {
-    posts: results.map((p) => toPostResponse(p, p.author)),
+    posts: results.map((p) => {
+      const response = toPostResponse(p, p.author);
+      response.isBookmarked = bookmarkedPostIds.has(response.id);
+      response.isLiked = likedPostIds.has(response.id);
+      return response;
+    }),
     nextCursor,
+  };
+};
+
+export const toggleSavePost = async (firebaseUid, postId) => {
+  const author = await User.findOne({ firebaseUid });
+  
+  if (!author) {
+    throw new Error("User not found.");
+  }
+
+  const existingBookmark = await Bookmark.findOne({ userId: author._id, postId });
+
+  if (existingBookmark) {
+    await Bookmark.findByIdAndDelete(existingBookmark._id);
+    const post = await Post.findByIdAndUpdate(postId, { $inc: { savesCount: -1 } }, { new: true });
+    return {
+      isBookmarked: false,
+      action: "unsaved",
+      savesCount: post?.savesCount || 0,
+    };
+  } else {
+    await Bookmark.create({ userId: author._id, postId });
+    const post = await Post.findByIdAndUpdate(postId, { $inc: { savesCount: 1 } }, { new: true });
+    return {
+      isBookmarked: true,
+      action: "saved",
+      savesCount: post?.savesCount || 0,
+    };
+  }
+};
+
+export const getPostsCollection = async ({
+  authorId = "",
+  cursor = null,
+  limit = DEFAULT_RESULTS_LIMIT,
+  location = "",
+  postId = "",
+  tag = "",
+} = {}) => {
+  const resolvedLimit = Math.min(parsePositiveInteger(limit, DEFAULT_RESULTS_LIMIT), MAX_RESULTS_LIMIT);
+  const query = await buildPostListingQuery({
+    authorId,
+    location,
+    tag,
+  });
+  const result = await getPostListingPage({
+    cursor,
+    limit: resolvedLimit,
+    postId,
+    query,
+  });
+
+  return {
+    posts: result.posts.map((post) => toPostResponse(post, post.author)),
+    nextCursor: result.nextCursor,
   };
 };

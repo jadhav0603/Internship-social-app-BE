@@ -13,7 +13,7 @@ const COMMENT_POPULATION = [
   },
   {
     path: "parentId",
-    select: "userId text isDeleted isHidden createdAt",
+    select: "userId text isDeleted createdAt",
     populate: {
       path: "userId",
       select: USER_SELECT,
