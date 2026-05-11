@@ -121,6 +121,11 @@ const postSchema = new mongoose.Schema(
       maxlength: 120,
     },
     postType: {
+      type: String,
+      enum: POST_TYPES,
+      required: true,
+      index: true,
+    },
     hashtags: {
       type: [String],
       default: [],
