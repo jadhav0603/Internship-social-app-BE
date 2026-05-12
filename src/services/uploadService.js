@@ -10,7 +10,8 @@ const ensureCloudinaryConfigured = () => {
   }
 };
 
-const getUploadFolder = (firebaseUid) => `${env.cloudinaryUploadFolder}/${firebaseUid}`;
+const getUserPostsFolder = (firebaseUid) =>
+  `${env.cloudinaryUploadFolder}/${env.userPostsFolder}/${firebaseUid}`;
 const getProfilePicturesFolder = () =>
   `${env.cloudinaryUploadFolder}/${env.profilePicturesFolder}`;
 
@@ -31,7 +32,9 @@ export const uploadMediaFile = async ({ file, firebaseUid, uploadType = "post_me
 
   const cloudinary = getCloudinary();
   const folder =
-    uploadType === "profile_picture" ? getProfilePicturesFolder() : getUploadFolder(firebaseUid);
+    uploadType === "profile_picture"
+      ? getProfilePicturesFolder()
+      : getUserPostsFolder(firebaseUid);
 
   const result = await new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(

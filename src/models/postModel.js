@@ -92,6 +92,10 @@ const textPostStyleSchema = new mongoose.Schema(
       enum: ["400", "500", "600", "700"],
       default: "",
     },
+    fontSize: {
+      type: Number,
+      default: 0,
+    },
   },
   {
     _id: false,
