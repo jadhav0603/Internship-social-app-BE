@@ -4,7 +4,10 @@ import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
 import { createAndPushNotification } from "./notificationService.js";
 import { NOTIFICATION_TYPE } from "../models/notificationModel.js";
-import { promoteFriendRequestNotificationToAccepted } from "../repositories/notificationRepository.js";
+import {
+  deleteFriendRequestNotificationsByRequestId,
+  promoteFriendRequestNotificationToAccepted,
+} from "../repositories/notificationRepository.js";
 
 class ServiceError extends Error {
   constructor(message, statusCode) {
@@ -313,6 +316,33 @@ export const respondToFriendRequest = async (firebaseUid, requestIdRaw, action) 
     data: {
       request: toFriendRequestResponse(request),
     },
+  };
+};
+
+export const cancelOutgoingFriendRequest = async (firebaseUid, requestIdRaw) => {
+  const actor = await findActorByFirebaseUid(firebaseUid);
+  const requestId = toObjectId(requestIdRaw, "requestId");
+
+  const request = await FriendRequest.findById(requestId);
+  if (!request) {
+    throw new ServiceError("Friend request not found.", 404);
+  }
+
+  if (!request.senderId.equals(actor._id)) {
+    throw new ServiceError("Only the sender can cancel this friend request.", 403);
+  }
+
+  if (request.status !== "pending") {
+    throw new ServiceError("Only pending friend requests can be cancelled.", 409);
+  }
+
+  await FriendRequest.deleteOne({ _id: request._id });
+  await deleteFriendRequestNotificationsByRequestId({ requestId: request._id });
+
+  return {
+    statusCode: 200,
+    message: "Friend request cancelled.",
+    data: null,
   };
 };
 

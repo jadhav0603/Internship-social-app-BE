@@ -7,6 +7,7 @@ import {
   getUserDirectory,
   removeFriendship,
   respondToFriendRequest,
+  cancelOutgoingFriendRequest,
   searchUsers,
   sendFriendRequest,
   serviceErrorToResponse,
@@ -35,6 +36,27 @@ export const updateFriendRequestStatus = async (req, res) => {
       req.authUser.uid,
       req.params.requestId,
       req.body?.action,
+    );
+
+    return res.status(result.statusCode).json({
+      success: true,
+      message: result.message,
+      data: result.data,
+    });
+  } catch (error) {
+    const failure = serviceErrorToResponse(error);
+    return res.status(failure.statusCode).json({
+      success: false,
+      message: failure.message,
+    });
+  }
+};
+
+export const deleteOutgoingFriendRequest = async (req, res) => {
+  try {
+    const result = await cancelOutgoingFriendRequest(
+      req.authUser.uid,
+      req.params.requestId,
     );
 
     return res.status(result.statusCode).json({
