@@ -14,14 +14,13 @@ const normalizeBio = (bio) => (typeof bio === "string" ? bio.trim() : "");
 
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
 
-const getResolvedProfileImage = (user) => normalizePhotoUrl(user?.profileImage);
 const getResolvedCoverImage = (user) => normalizePhotoUrl(user?.coverImg);
 
 const getResolvedGooglePhotoUrl = (user) =>
-  normalizePhotoUrl(user?.googlePhotoURL) || normalizePhotoUrl(user?.photoURL);
+  normalizePhotoUrl(user?.googlePhotoURL);
 
 const getResolvedDisplayPhotoUrl = (user) =>
-  getResolvedProfileImage(user) || getResolvedGooglePhotoUrl(user);
+  normalizePhotoUrl(user?.photoURL) || getResolvedGooglePhotoUrl(user);
 
 const getProfilePostsFilter = (user) => {
   const mongoUserId = user?._id ? user._id.toString() : "";
@@ -78,7 +77,6 @@ const getProfilePayload = async (user) => {
     email: user.email,
     displayName: user.displayName,
     photoURL: getResolvedDisplayPhotoUrl(user),
-    profileImage: getResolvedProfileImage(user),
     coverImg: getResolvedCoverImage(user),
     googlePhotoURL: getResolvedGooglePhotoUrl(user),
     bio: user.bio || "",
@@ -178,16 +176,8 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
     nextUpdates.bio = nextBio;
   }
 
-  const hasProfileImageUpdate =
-    Object.prototype.hasOwnProperty.call(updates, "profileImage") ||
-    Object.prototype.hasOwnProperty.call(updates, "photoURL");
-
-  if (hasProfileImageUpdate) {
-    const nextProfileImage = normalizePhotoUrl(updates.profileImage ?? updates.photoURL);
-    const nextGooglePhotoURL = getResolvedGooglePhotoUrl(currentUser);
-
-    nextUpdates.profileImage = nextProfileImage;
-    nextUpdates.photoURL = nextProfileImage || nextGooglePhotoURL;
+  if (Object.prototype.hasOwnProperty.call(updates, "photoURL")) {
+    nextUpdates.photoURL = normalizePhotoUrl(updates.photoURL);
   }
 
   if (Object.prototype.hasOwnProperty.call(updates, "coverImg")) {

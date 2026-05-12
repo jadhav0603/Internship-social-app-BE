@@ -180,7 +180,6 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
         displayName: 1,
         bio: 1,
         photoURL: 1,
-        profileImage: 1,
         googlePhotoURL: 1,
       },
     },
@@ -350,7 +349,7 @@ const mapUserSearchResult = (user) => ({
   firebaseUid: user.firebaseUid || "",
   displayName: user.displayName || "",
   bio: user.bio || "",
-  photoURL: user.profileImage || user.photoURL || user.googlePhotoURL || "",
+  photoURL: user.photoURL || user.googlePhotoURL || "",
 });
 
 const mapPostSearchResult = (post) => ({

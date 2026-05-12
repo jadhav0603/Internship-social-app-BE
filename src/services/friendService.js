@@ -48,7 +48,7 @@ const toPublicUser = (user) => ({
   firebaseUid: user.firebaseUid || "",
   displayName: user.displayName,
   email: user.email,
-  photoURL: user.profileImage || user.photoURL || user.googlePhotoURL || "",
+  photoURL: user.photoURL || user.googlePhotoURL || "",
 });
 
 const extractId = (value) => {
@@ -379,7 +379,7 @@ export const getUserDirectory = async (firebaseUid, page, limit) => {
 
   const [items, total] = await Promise.all([
     User.find({ _id: { $ne: actor._id } })
-      .select("firebaseUid displayName email photoURL profileImage googlePhotoURL lastLoginAt createdAt")
+      .select("firebaseUid displayName email photoURL googlePhotoURL lastLoginAt createdAt")
       .sort({ lastLoginAt: -1, createdAt: -1 })
       .skip(paging.skip)
       .limit(paging.limit),
