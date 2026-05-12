@@ -1,9 +1,11 @@
 import {
   getFriendList,
   getIncomingFriendRequests,
+  getMutualFriends,
   getOutgoingFriendRequests,
   getSuggestedUsers,
   getUserDirectory,
+  removeFriendship,
   respondToFriendRequest,
   searchUsers,
   sendFriendRequest,
@@ -85,7 +87,12 @@ export const listOutgoingFriendRequests = async (req, res) => {
 
 export const listFriends = async (req, res) => {
   try {
-    const result = await getFriendList(req.authUser.uid, req.query?.page, req.query?.limit);
+    const result = await getFriendList(
+      req.authUser.uid,
+      req.query?.userId,
+      req.query?.page,
+      req.query?.limit,
+    );
     return res.status(result.statusCode).json({
       success: true,
       message: result.message,
@@ -137,6 +144,45 @@ export const listSuggestedUsers = async (req, res) => {
 export const searchFriendUsers = async (req, res) => {
   try {
     const result = await searchUsers(req.authUser.uid, req.query?.q, req.query?.page, req.query?.limit);
+    return res.status(result.statusCode).json({
+      success: true,
+      message: result.message,
+      data: result.data,
+    });
+  } catch (error) {
+    const failure = serviceErrorToResponse(error);
+    return res.status(failure.statusCode).json({
+      success: false,
+      message: failure.message,
+    });
+  }
+};
+
+export const unfriendUser = async (req, res) => {
+  try {
+    const result = await removeFriendship(req.authUser.uid, req.params.friendId);
+    return res.status(result.statusCode).json({
+      success: true,
+      message: result.message,
+      data: result.data,
+    });
+  } catch (error) {
+    const failure = serviceErrorToResponse(error);
+    return res.status(failure.statusCode).json({
+      success: false,
+      message: failure.message,
+    });
+  }
+};
+
+export const listMutualFriends = async (req, res) => {
+  try {
+    const result = await getMutualFriends(
+      req.authUser.uid,
+      req.params.targetUserId,
+      req.query?.page,
+      req.query?.limit,
+    );
     return res.status(result.statusCode).json({
       success: true,
       message: result.message,
