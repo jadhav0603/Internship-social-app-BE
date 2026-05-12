@@ -63,13 +63,29 @@ export const getProfileByIdParam = async (req, res) => {
 
 export const updateMyProfile = async (req, res) => {
   try {
-    const profile = await updateProfileByFirebaseUid(getAuthenticatedUid(req), {
-      displayName: req.body?.displayName,
-      bio: req.body?.bio,
-      about: req.body?.about,
-      profileImage: req.body?.profileImage,
-      photoURL: req.body?.photoURL,
-    });
+    const updates = {};
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "displayName")) {
+      updates.displayName = req.body.displayName;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "bio")) {
+      updates.bio = req.body.bio;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "about")) {
+      updates.about = req.body.about;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "coverImg")) {
+      updates.coverImg = req.body.coverImg;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "photoURL")) {
+      updates.photoURL = req.body.photoURL;
+    }
+
+    const profile = await updateProfileByFirebaseUid(getAuthenticatedUid(req), updates);
 
     if (!profile) {
       return res.status(404).json({

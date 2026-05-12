@@ -29,6 +29,11 @@ const userSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    coverImg: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     googlePhotoURL: {
       type: String,
       trim: true,

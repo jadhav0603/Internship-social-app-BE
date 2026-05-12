@@ -94,7 +94,7 @@ const toBlockedAccountsResponse = (blockedAccounts = []) =>
     .filter((entry) => entry.id && entry.username);
 
 const toSettingsResponse = (user, settings) => {
-  const resolvedPhotoURL = user.photoURL || user.profileImage || user.googlePhotoURL || "";
+  const resolvedPhotoURL = user.photoURL || user.googlePhotoURL || "";
   const rawProfile = settings.profile?.toObject ? settings.profile.toObject() : settings.profile || {};
   const resolvedAbout = rawProfile.bio || user.bio || "";
   const resolvedProfile = {
@@ -571,7 +571,7 @@ const toBlockSuggestion = (user, friendIdSet) => ({
   displayName: user.displayName || user.email?.split("@")[0] || "User",
   username: user.displayName || user.email?.split("@")[0] || "user",
   email: user.email || "",
-  photoURL: user.photoURL || user.profileImage || user.googlePhotoURL || "",
+  photoURL: user.photoURL || user.googlePhotoURL || "",
   isFriend: friendIdSet.has(user._id.toString()),
 });
 
@@ -802,7 +802,7 @@ export const getBlockAccountSuggestions = async (authUser, payload = {}) => {
       ...baseMatch,
       _id: { $in: friendObjectIds, $nin: excludedObjectIds },
     })
-      .select("displayName email photoURL profileImage googlePhotoURL")
+      .select("displayName email photoURL googlePhotoURL")
       .sort({ displayName: 1, email: 1 })
       .limit(limit);
 
@@ -814,7 +814,7 @@ export const getBlockAccountSuggestions = async (authUser, payload = {}) => {
     ...baseMatch,
     $or: [{ displayName: queryRegex }, { email: queryRegex }],
   })
-    .select("displayName email photoURL profileImage googlePhotoURL")
+    .select("displayName email photoURL googlePhotoURL")
     .limit(Math.max(limit * 6, 40));
 
   const rankedCandidates = users

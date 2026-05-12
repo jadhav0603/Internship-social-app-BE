@@ -28,7 +28,7 @@ export const mentionSearchController = async (req, res) => {
       : baseQuery;
 
     const users = await User.find(query)
-      .select("_id displayName email photoURL profileImage googlePhotoURL")
+      .select("_id displayName email photoURL googlePhotoURL")
       .sort(raw ? {displayName: 1, createdAt: -1} : {lastLoginAt: -1, createdAt: -1})
       .limit(limit)
       .lean();
@@ -37,7 +37,7 @@ export const mentionSearchController = async (req, res) => {
       .map((u) => ({
         id: u._id.toString(),
         displayName: u.displayName || u.email?.split("@")[0] || "User",
-        photoURL: u.profileImage || u.googlePhotoURL || u.photoURL || null,
+        photoURL: u.photoURL || u.googlePhotoURL || null,
       }));
 
     return res.status(200).json({ success: true, data: results });

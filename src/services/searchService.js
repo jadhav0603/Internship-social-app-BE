@@ -180,7 +180,6 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
         displayName: 1,
         bio: 1,
         photoURL: 1,
-        profileImage: 1,
         googlePhotoURL: 1,
       },
     },
