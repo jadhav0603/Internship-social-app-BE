@@ -13,11 +13,12 @@ import {
   muteConversationForSelf,
   openConversation,
   pinConversationForSelf,
+  sendChatPushNotifications,
   sendMessage,
   startConversation,
 } from "../../services/chatmessaging/chatService.js";
 import {uploadChatImages} from "../../services/chatmessaging/chatMediaService.js";
-import { getChatSocket } from "../../socket/chatmessaging/chatSocket.js";
+import { getChatSocket, getOnlineSocketCount } from "../../socket/chatmessaging/chatSocket.js";
 import { CHAT_SOCKET_EVENTS } from "../../socket/chatmessaging/socketEvents.js";
 
 const handleChatError = (res, error) => {
@@ -172,6 +173,58 @@ export const sendMessageController = async (req, res) => {
       req.params.conversationId,
       req.body,
     );
+    const conversation = await getConversationSummaryForUser(
+      req.currentUser,
+      result.message.conversationId,
+    );
+    const participantIds = conversation.participants.map((participant) => participant.id);
+    const recipientIds = participantIds.filter(
+      (participantId) => participantId !== req.currentUser._id.toString(),
+    );
+    const io = getChatSocket();
+
+    if (io) {
+      const emittedAt = new Date().toISOString();
+
+      await Promise.all(
+        recipientIds.map(async (recipientId) => {
+          const recipientSummary = await getConversationSummaryForUser(
+            { _id: recipientId },
+            result.message.conversationId,
+          );
+
+          io.to(userRoom(recipientId)).emit(CHAT_SOCKET_EVENTS.MESSAGE_NEW, {
+            conversationId: result.message.conversationId,
+            conversation: recipientSummary,
+            session: result.session,
+            message: result.message,
+            meta: {
+              clientMessageId: null,
+              sourceSocketId: null,
+              emittedAt,
+            },
+          });
+        }),
+      );
+
+      await emitConversationUpdate(conversation.id, participantIds);
+    }
+
+    const offlineRecipientIds = recipientIds.filter(
+      (recipientId) => getOnlineSocketCount(recipientId) === 0,
+    );
+
+    if (offlineRecipientIds.length > 0) {
+      await sendChatPushNotifications(
+        {
+          _id: result.message.conversationId,
+          participants: participantIds,
+        },
+        req.currentUser,
+        result.message,
+        { recipientIds: offlineRecipientIds },
+      );
+    }
 
     return res.status(201).json({
       success: true,
@@ -375,6 +428,22 @@ export const deleteConversationController = async (req, res) => {
 export const pinConversationController = async (req, res) => {
   try {
     const result = await pinConversationForSelf(req.currentUser, req.params.conversationId);
+    const io = getChatSocket();
+
+    if (io) {
+      const summary = await getConversationSummaryForUser(
+        req.currentUser,
+        req.params.conversationId,
+      );
+      io.to(userRoom(req.currentUser._id.toString())).emit(
+        CHAT_SOCKET_EVENTS.CONVERSATION_UPDATE,
+        {
+          conversationId: req.params.conversationId,
+          conversation: summary,
+        },
+      );
+    }
+
     return res.status(200).json({
       success: true,
       message: "Conversation pin toggled.",
@@ -392,6 +461,22 @@ export const muteConversationController = async (req, res) => {
       req.params.conversationId,
       req.body.type,
     );
+    const io = getChatSocket();
+
+    if (io) {
+      const summary = await getConversationSummaryForUser(
+        req.currentUser,
+        req.params.conversationId,
+      );
+      io.to(userRoom(req.currentUser._id.toString())).emit(
+        CHAT_SOCKET_EVENTS.CONVERSATION_UPDATE,
+        {
+          conversationId: req.params.conversationId,
+          conversation: summary,
+        },
+      );
+    }
+
     return res.status(200).json({
       success: true,
       message: "Conversation mute toggled.",
