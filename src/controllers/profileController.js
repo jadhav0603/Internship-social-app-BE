@@ -60,6 +60,7 @@ export const updateMyProfile = async (req, res) => {
       bio: req.body?.bio,
       about: req.body?.about,
       profileImage: req.body?.profileImage,
+      coverImg: req.body?.coverImg,
       photoURL: req.body?.photoURL,
     });
 
