@@ -153,6 +153,35 @@ const participantStateSchema = new Schema(
   },
 );
 
+const participantSnapshotSchema = new Schema(
+  {
+    userId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    email: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: "",
+    },
+    displayName: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    photoURL: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
 const lastMessageSchema = new Schema(
   {
     messageId: {
@@ -304,6 +333,20 @@ const conversationSchema = new Schema(
           return Array.isArray(value) && value.length === 2;
         },
         message: "A conversation must have exactly two participants.",
+      },
+    },
+    participantEmails: {
+      type: [String],
+      default: () => [],
+    },
+    participantSnapshots: {
+      type: [participantSnapshotSchema],
+      default: () => [],
+      validate: {
+        validator(value) {
+          return Array.isArray(value) && value.length === 2;
+        },
+        message: "A conversation must have exactly two participant snapshots.",
       },
     },
     participantStates: {
