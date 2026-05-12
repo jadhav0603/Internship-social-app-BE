@@ -37,6 +37,18 @@ const blockedAccountSchema = new mongoose.Schema(
   { _id: true },
 );
 
+const favouriteAccountSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    firebaseUid: { type: String, trim: true, default: "" },
+    displayName: { type: String, trim: true, default: "" },
+    email: { type: String, trim: true, lowercase: true, default: "" },
+    username: { type: String, required: true, trim: true },
+    favouritedAt: { type: Date, default: Date.now },
+  },
+  { _id: true },
+);
+
 const timeUsageSchema = new mongoose.Schema(
   {
     dailySeconds: {
@@ -101,6 +113,10 @@ const settingsSchema = new mongoose.Schema(
       type: [blockedAccountSchema],
       default: () => [],
     },
+    favouriteAccounts: {
+      type: [favouriteAccountSchema],
+      default: () => [],
+    },
   },
   {
     timestamps: true,
@@ -117,6 +133,7 @@ settingsSchema.index(
   },
 );
 settingsSchema.index({ userId: 1, "blockedAccounts.userId": 1 }, { name: "user_blocked_user_idx" });
+settingsSchema.index({ userId: 1, "favouriteAccounts.userId": 1 }, { name: "user_favourite_user_idx" });
 
 const UserSettings =
   mongoose.models.UserSettings || mongoose.model("UserSettings", settingsSchema);
