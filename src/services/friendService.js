@@ -2,7 +2,8 @@ import mongoose from "mongoose";
 import FriendRequest from "../models/friendRequestModel.js";
 import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
-import { sendPushToUser } from "./notificationService.js";
+import { createAndPushNotification } from "./notificationService.js";
+import { NOTIFICATION_TYPE } from "../models/notificationModel.js";
 
 class ServiceError extends Error {
   constructor(message, statusCode) {
@@ -164,19 +165,15 @@ export const sendFriendRequest = async (firebaseUid, receiverIdRaw) => {
 
     await createFriendship(actor._id, receiverId);
 
-    const pushResult = await sendPushToUser({
-      userId: receiverId,
+    await createAndPushNotification({
+      recipientId: receiverId.toString(),
+      actorId: actor._id.toString(),
+      type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
+      requestId: reversePendingRequest._id.toString(),
       title: "Friend request accepted",
       body: `${actor.displayName || "Someone"} accepted your friend request.`,
-      data: {
-        type: "friend_request_accepted",
-        actorId: actor._id.toString(),
-      },
+      data: { actorId: actor._id.toString() },
     });
-
-    if (!pushResult.success && pushResult.reason !== "firebase_not_configured") {
-      console.warn("Push notification failed (auto-accept):", pushResult.message || pushResult.reason);
-    }
 
     return {
       statusCode: 200,
@@ -194,20 +191,15 @@ export const sendFriendRequest = async (firebaseUid, receiverIdRaw) => {
       status: "pending",
     });
 
-    const pushResult = await sendPushToUser({
-      userId: receiverId,
+    await createAndPushNotification({
+      recipientId: receiverId.toString(),
+      actorId: actor._id.toString(),
+      type: NOTIFICATION_TYPE.FRIEND_REQUEST,
+      requestId: createdRequest._id.toString(),
       title: "New friend request",
       body: `${actor.displayName || "Someone"} sent you a friend request.`,
-      data: {
-        type: "friend_request_received",
-        actorId: actor._id.toString(),
-        requestId: createdRequest._id.toString(),
-      },
+      data: { actorId: actor._id.toString(), requestId: createdRequest._id.toString() },
     });
-
-    if (!pushResult.success && pushResult.reason !== "firebase_not_configured") {
-      console.warn("Push notification failed (send request):", pushResult.message || pushResult.reason);
-    }
 
     return {
       statusCode: 201,
@@ -253,20 +245,15 @@ export const respondToFriendRequest = async (firebaseUid, requestIdRaw, action) 
   if (action === "accept") {
     await createFriendship(request.senderId, request.receiverId);
 
-    const pushResult = await sendPushToUser({
-      userId: request.senderId,
+    await createAndPushNotification({
+      recipientId: request.senderId.toString(),
+      actorId: actor._id.toString(),
+      type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
+      requestId: request._id.toString(),
       title: "Friend request accepted",
       body: `${actor.displayName || "Someone"} accepted your friend request.`,
-      data: {
-        type: "friend_request_accepted",
-        actorId: actor._id.toString(),
-        requestId: request._id.toString(),
-      },
+      data: { actorId: actor._id.toString(), requestId: request._id.toString() },
     });
-
-    if (!pushResult.success && pushResult.reason !== "firebase_not_configured") {
-      console.warn("Push notification failed (accept request):", pushResult.message || pushResult.reason);
-    }
   }
 
   return {
@@ -334,11 +321,12 @@ export const getOutgoingFriendRequests = async (firebaseUid, page, limit) => {
   };
 };
 
-export const getFriendList = async (firebaseUid, page, limit) => {
+export const getFriendList = async (firebaseUid, targetUserIdRaw, page, limit) => {
   const actor = await findActorByFirebaseUid(firebaseUid);
+  const targetId = targetUserIdRaw ? toObjectId(targetUserIdRaw, "targetUserId") : actor._id;
   const paging = parsePagination(page, limit);
 
-  const friendIds = await getFriendIds(actor._id);
+  const friendIds = await getFriendIds(targetId);
   if (friendIds.length === 0) {
     return {
       statusCode: 200,
@@ -515,5 +503,73 @@ export const serviceErrorToResponse = (error) => {
   return {
     statusCode: 500,
     message: error.message || "Something went wrong.",
+  };
+};
+
+// ─── Unfriend ──────────────────────────────────────────────────────────────────
+
+export const removeFriendship = async (firebaseUid, friendUserIdRaw) => {
+  const actor = await findActorByFirebaseUid(firebaseUid);
+  const friendUserId = toObjectId(friendUserIdRaw, "friendUserId");
+
+  if (actor._id.equals(friendUserId)) {
+    throw new ServiceError("You cannot unfriend yourself.", 400);
+  }
+
+  const { userA, userB } = normalizePair(actor._id, friendUserId);
+  const deleted = await Friendship.findOneAndDelete({ userA, userB });
+
+  if (!deleted) {
+    throw new ServiceError("Friendship not found.", 404);
+  }
+
+  return {
+    statusCode: 200,
+    message: "Friend removed successfully.",
+    data: null,
+  };
+};
+
+// ─── Mutual Friends ────────────────────────────────────────────────────────────
+
+export const getMutualFriends = async (firebaseUid, targetUserIdRaw, page, limit) => {
+  const actor = await findActorByFirebaseUid(firebaseUid);
+  const targetUserId = toObjectId(targetUserIdRaw, "targetUserId");
+  const paging = parsePagination(page, limit);
+
+  // Get both users' friend ID sets in parallel
+  const [actorFriendIds, targetFriendIds] = await Promise.all([
+    getFriendIds(actor._id),
+    getFriendIds(targetUserId),
+  ]);
+
+  const actorSet = new Set(actorFriendIds);
+  const mutualIds = targetFriendIds.filter((id) => actorSet.has(id));
+
+  if (mutualIds.length === 0) {
+    return {
+      statusCode: 200,
+      message: "Mutual friends fetched successfully.",
+      data: { items: [], total: 0, page: paging.page, limit: paging.limit },
+    };
+  }
+
+  const [items, total] = await Promise.all([
+    User.find({ _id: { $in: mutualIds.map((id) => new mongoose.Types.ObjectId(id)) } })
+      .select("displayName email photoURL profileImage googlePhotoURL")
+      .skip(paging.skip)
+      .limit(paging.limit),
+    mutualIds.length,
+  ]);
+
+  return {
+    statusCode: 200,
+    message: "Mutual friends fetched successfully.",
+    data: {
+      items: items.map(toPublicUser),
+      total,
+      page: paging.page,
+      limit: paging.limit,
+    },
   };
 };

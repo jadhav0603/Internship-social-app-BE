@@ -4,7 +4,8 @@ import User from "../models/userModel.js";
 import { createCommentDocument, countComments, findCommentById, listComments, saveCommentDocument } from "../repositories/commentRepository.js";
 import { buildLikeSummaryMap } from "../repositories/reactionRepository.js";
 import env from "../config/env.js";
-import { sendPushToUser } from "./notificationService.js";
+import { createAndPushNotification } from "./notificationService.js";
+import { NOTIFICATION_TYPE } from "../models/notificationModel.js";
 import { emitPostRoomEvent } from "../socket/commentSocket.js";
 import { AppError, parsePagination, toObjectId } from "../utils/errors.js";
 
@@ -238,22 +239,21 @@ const sendReplyNotification = async ({ reply, parentComment, actor }) => {
     return;
   }
 
-  const result = await sendPushToUser({
-    userId: targetUserId,
+  await createAndPushNotification({
+    recipientId: targetUserId,
+    actorId: actor._id.toString(),
+    type: NOTIFICATION_TYPE.COMMENT_REPLY,
+    postId: reply.postId?.toString() || null,
+    commentId: parentComment._id?.toString() || null,
     title: "New reply",
     body: `${actor.displayName || actor.email || "Someone"} replied to your comment.`,
     data: {
-      type: "comment_reply",
-      postId: reply.postId.toString(),
-      commentId: parentComment._id.toString(),
-      replyId: reply._id.toString(),
+      postId: reply.postId?.toString() || "",
+      commentId: parentComment._id?.toString() || "",
+      replyId: reply._id?.toString() || "",
       actorId: actor._id.toString(),
     },
   });
-
-  if (!result.success && result.reason !== "firebase_not_configured") {
-    console.warn("Push notification failed (comment reply):", result.message || result.reason);
-  }
 };
 
 /**
@@ -274,19 +274,21 @@ const sendMentionNotifications = async ({ mentions, comment, actor, post }) => {
     commentId ||
     "";
   const actorName = actor.displayName || actor.email?.split("@")[0] || "Someone";
-  // Trim body to 80 chars
   const bodyPreview = (comment.text || "").slice(0, 80);
 
   await Promise.allSettled(
     mentions
-      .filter((u) => u._id.toString() !== actorId) // skip self-mention
+      .filter((u) => u._id.toString() !== actorId)
       .map((user) =>
-        sendPushToUser({
-          userId: user._id.toString(),
+        createAndPushNotification({
+          recipientId: user._id.toString(),
+          actorId,
+          type: NOTIFICATION_TYPE.COMMENT_MENTION,
+          postId: postId || null,
+          commentId: commentId || null,
           title: `${actorName} mentioned you`,
           body: bodyPreview || "You were mentioned in a comment.",
           data: {
-            type: "comment_mention",
             postId: postId || "",
             commentId: commentId || "",
             topLevelCommentId,

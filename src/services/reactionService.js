@@ -13,7 +13,8 @@ import {
   listLikesForTarget,
 } from "../repositories/reactionRepository.js";
 import { emitPostRoomEvent } from "../socket/commentSocket.js";
-import { sendPushToUser } from "./notificationService.js";
+import { createAndPushNotification } from "./notificationService.js";
+import { NOTIFICATION_TYPE } from "../models/notificationModel.js";
 import { AppError, isDuplicateKeyError, parsePagination, toObjectId } from "../utils/errors.js";
 
 const normalizeText = (value = "") => String(value || "").trim();
@@ -237,6 +238,10 @@ const sendLikeNotification = async ({
       .filter((recipientId) => recipientId && recipientId !== actorId)
       .map(async (recipientId) => {
         const isCommentOwner = recipientId === ownerId;
+        const notifType =
+          targetType === "post"
+            ? NOTIFICATION_TYPE.LIKE_POST
+            : NOTIFICATION_TYPE.LIKE_COMMENT;
         const title =
           targetType === "post"
             ? "New post like"
@@ -250,21 +255,20 @@ const sendLikeNotification = async ({
               ? `${actor.displayName || actor.email || "Someone"} liked your comment.`
               : `${actor.displayName || actor.email || "Someone"} liked a comment on your post.`;
 
-        const result = await sendPushToUser({
-          userId: recipientId,
+        await createAndPushNotification({
+          recipientId,
+          actorId,
+          type: notifType,
+          postId: postId || null,
+          commentId: targetType === "comment" ? targetId.toString() : null,
           title,
           body,
           data: {
-            type: targetType === "post" ? "post_like" : "comment_like",
-            postId,
+            postId: postId || "",
             targetId: targetId.toString(),
             actorId,
           },
         });
-
-        if (!result.success && result.reason !== "firebase_not_configured") {
-          console.warn("Push notification failed (like):", result.message || result.reason);
-        }
       }),
   );
 };
