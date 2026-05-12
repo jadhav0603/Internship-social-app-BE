@@ -19,6 +19,7 @@ const DEFAULT_TEXT_POST_STYLE = {
   textColor: "#F8FAFC",
   fontStyle: "normal",
   fontWeight: "400",
+  fontSize: 22,
 };
 const HEX_COLOR_PATTERN = /^#([0-9a-f]{6})$/i;
 const SUPPORTED_TEXT_FONT_STYLES = new Set(["normal", "italic"]);
@@ -144,6 +145,12 @@ const normalizeTextPostStyle = (textStyle = null) => {
     throw new Error("Text post font weight must be 400, 500, 600, or 700.");
   }
 
+  const rawFontSize = Number(textStyle.fontSize);
+  const fontSize =
+    Number.isFinite(rawFontSize) && rawFontSize >= 14 && rawFontSize <= 36
+      ? rawFontSize
+      : DEFAULT_TEXT_POST_STYLE.fontSize;
+
   return {
     backgroundColor: normalizeHexColor(
       textStyle.backgroundColor,
@@ -155,6 +162,7 @@ const normalizeTextPostStyle = (textStyle = null) => {
     ),
     fontStyle,
     fontWeight,
+    fontSize,
   };
 };
 
@@ -428,6 +436,10 @@ const toPostResponse = (post, user) => {
             fontWeight: SUPPORTED_TEXT_FONT_WEIGHTS.has(post.textStyle?.fontWeight)
               ? post.textStyle.fontWeight
               : DEFAULT_TEXT_POST_STYLE.fontWeight,
+            fontSize:
+              Number.isFinite(post.textStyle?.fontSize) && post.textStyle.fontSize >= 14
+                ? post.textStyle.fontSize
+                : DEFAULT_TEXT_POST_STYLE.fontSize,
           }
         : undefined,
     media:
