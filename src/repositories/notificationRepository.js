@@ -104,3 +104,18 @@ export const promoteFriendRequestNotificationToAccepted = async ({ recipientId, 
     },
   );
 };
+
+/**
+ * Remove friend request related notifications for a request id.
+ * Used when an outgoing pending request is cancelled by sender.
+ */
+export const deleteFriendRequestNotificationsByRequestId = async ({ requestId }) => {
+  if (!requestId) {
+    return { deletedCount: 0 };
+  }
+
+  return Notification.deleteMany({
+    requestId,
+    type: { $in: ["friend_request", "friend_accepted"] },
+  });
+};

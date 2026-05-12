@@ -45,6 +45,34 @@ const getProfilePostsFilter = (user) => {
   };
 };
 
+const getExistingFriendIds = async (userId) => {
+  const friendships = await Friendship.find({
+    $or: [{ userA: userId }, { userB: userId }],
+  }).select("userA userB");
+
+  if (friendships.length === 0) {
+    return [];
+  }
+
+  const candidateIds = Array.from(
+    new Set(
+      friendships
+        .map((row) => (row.userA.equals(userId) ? row.userB.toString() : row.userA.toString()))
+        .filter(Boolean),
+    ),
+  );
+
+  if (candidateIds.length === 0) {
+    return [];
+  }
+
+  const existingUsers = await User.find({
+    _id: { $in: candidateIds.map((id) => new mongoose.Types.ObjectId(id)) },
+  }).select("_id");
+
+  return existingUsers.map((user) => user._id.toString());
+};
+
 const toProfilePost = (post) => {
   const mediaType = post.media?.resourceType || post.mediaType || "image";
   const mediaUrl = post.media?.secureUrl || normalizePhotoUrl(post.mediaUrl);
@@ -63,12 +91,10 @@ const toProfilePost = (post) => {
 
 const getProfilePayload = async (user) => {
   const profilePostsFilter = getProfilePostsFilter(user);
-  const [profilePosts, postsCount, friendsCount] = await Promise.all([
+  const [profilePosts, postsCount, friendIds] = await Promise.all([
     Post.find(profilePostsFilter).sort({ createdAt: -1 }).lean(),
     Post.countDocuments(profilePostsFilter),
-    Friendship.countDocuments({
-      $or: [{ userA: user._id }, { userB: user._id }],
-    }),
+    getExistingFriendIds(user._id),
   ]);
 
   return {
@@ -86,7 +112,7 @@ const getProfilePayload = async (user) => {
     lastLoginAt: user.lastLoginAt,
     profileStats: {
       posts: postsCount,
-      friends: friendsCount,
+      friends: friendIds.length,
     },
     profilePosts: profilePosts.map(toProfilePost),
     createdAt: user.createdAt,
