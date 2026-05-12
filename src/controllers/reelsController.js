@@ -4,6 +4,7 @@ import FriendRequest from "../models/friendRequestModel.js";
 import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
 import { sendFriendRequest, serviceErrorToResponse } from "../services/friendService.js";
+import { buildLikeSummaryMap } from "../repositories/reactionRepository.js";
 import env from "../config/env.js";
 
 const normalizeText = (value = "") => String(value ?? "").trim();
@@ -89,6 +90,11 @@ export const getReelsFeed = async (req, res) => {
           ).map((bookmark) => bookmark.postId.toString()),
         )
       : new Set();
+    const likeSummaryMap = await buildLikeSummaryMap({
+      targetType: "post",
+      targetIds: reels.map((reel) => reel._id),
+      currentUserId: currentUser?._id || null,
+    });
 
     const reelsWithMetadata = await Promise.all(
       reels.map(async (reel) => {
@@ -113,8 +119,12 @@ export const getReelsFeed = async (req, res) => {
         const isFollowing = !!existingConnection[0] || !!existingConnection[1];
         const savesCount = await Bookmark.countDocuments({ postId: reelId });
         const isBookmarked = currentUserBookmarkPostIds.has(reelId.toString());
-          
-        const isLiked = false; // Dummy value for UI functionality
+        const likeSummary = likeSummaryMap[reelId.toString()] || {
+          total: Number(reel.likesCount) || 0,
+          likedByCurrentUser: false,
+        };
+        const isLiked = !!likeSummary.likedByCurrentUser;
+        const likesCount = typeof likeSummary.total === "number" ? likeSummary.total : Number(reel.likesCount) || 0;
 
         return {
           ...reel,
@@ -128,7 +138,9 @@ export const getReelsFeed = async (req, res) => {
                 id: reel.author._id?.toString(),
               }
             : null,
-          isLiked: !!isLiked,
+          isLiked,
+          likesCount,
+          likeSummary,
           isFollowing: !!isFollowing,
           isBookmarked,
           savesCount,
