@@ -34,6 +34,37 @@ const idsEqual = (left, right) => String(left) === String(right);
 const normalizeEmail = (value) =>
   typeof value === "string" ? value.trim().toLowerCase() : "";
 
+const getConversationParticipantUserIds = (conversation) => {
+  const candidates = [
+    Array.isArray(conversation?.participantStates)
+      ? conversation.participantStates.map((state) => String(state.userId))
+      : [],
+    Array.isArray(conversation?.participants)
+      ? conversation.participants
+          .map((participant) => String(participant))
+          .filter((participant) => Types.ObjectId.isValid(participant))
+      : [],
+  ];
+
+  for (const entries of candidates) {
+    const normalized = [...new Set(entries.filter(Boolean))];
+
+    if (normalized.length === 2) {
+      return normalized;
+    }
+  }
+
+  return [];
+};
+
+const getConversationParticipantAddresses = (conversation) => {
+  const normalized = Array.isArray(conversation?.participants)
+    ? conversation.participants.map((participant) => normalizeEmail(participant)).filter(Boolean)
+    : [];
+
+  return normalized.length === 2 ? normalized : [];
+};
+
 const buildConversationKey = (leftValue, rightValue) =>
   [String(leftValue), String(rightValue)].sort().join(":");
 
@@ -127,10 +158,6 @@ const toDirectoryUserSummary = (user, conversation = null) => ({
 const getParticipantState = (conversation, userId) =>
   conversation.participantStates.find((state) => idsEqual(state.userId, userId));
 
-const getParticipantSnapshot = (conversation, userId) =>
-  conversation.participantSnapshots?.find((snapshot) => idsEqual(snapshot.userId, userId)) ||
-  null;
-
 const getSessionVisibility = (session, userId) =>
   session.visibility.find((entry) => idsEqual(entry.userId, userId));
 
@@ -159,7 +186,7 @@ const isConversationDocument = (value) =>
   Boolean(value && typeof value === "object" && value._id && Array.isArray(value.participants));
 
 const assertConversationParticipant = (conversation, userId) => {
-  const isParticipant = conversation.participants.some((participantId) =>
+  const isParticipant = getConversationParticipantUserIds(conversation).some((participantId) =>
     idsEqual(participantId, userId),
   );
 
@@ -232,23 +259,6 @@ const loadParticipantUsers = async (participantIds) => {
   return new Map(users.map((user) => [String(user._id), user]));
 };
 
-const createParticipantSnapshot = (user) => ({
-  userId: user._id,
-  email: normalizeEmail(user.email),
-  displayName: user.displayName || user.email || "User",
-  photoURL: getPreferredPhotoUrl(user),
-});
-
-const createFallbackParticipantSnapshot = (participantId, existingSnapshot = null) => ({
-  userId: participantId,
-  email: normalizeEmail(existingSnapshot?.email),
-  displayName:
-    existingSnapshot?.displayName ||
-    existingSnapshot?.email ||
-    "User",
-  photoURL: existingSnapshot?.photoURL || "",
-});
-
 const buildParticipantStateDefaults = (participantId) => ({
   userId: participantId,
   isVisible: true,
@@ -261,73 +271,45 @@ const buildParticipantStateDefaults = (participantId) => ({
   isMutedCalls: false,
 });
 
+const buildNormalizedParticipantState = (participantId, existingState = null) => {
+  if (!existingState) {
+    return buildParticipantStateDefaults(participantId);
+  }
+
+  return {
+    userId: participantId,
+    isVisible: existingState.isVisible ?? true,
+    clearedAt: existingState.clearedAt || null,
+    unreadCount: Number.isFinite(existingState.unreadCount)
+      ? Math.max(0, existingState.unreadCount)
+      : 0,
+    lastReadMessageAt: existingState.lastReadMessageAt || null,
+    lastDeliveredMessageAt: existingState.lastDeliveredMessageAt || null,
+    isPinned: Boolean(existingState.isPinned),
+    isMutedMessages: Boolean(existingState.isMutedMessages),
+    isMutedCalls: Boolean(existingState.isMutedCalls),
+  };
+};
+
 const normalizeConversationParticipantCollections = (
   conversation,
   usersById = new Map(),
 ) => {
-  if (!Array.isArray(conversation.participants) || conversation.participants.length !== 2) {
+  const participantUserIds = getConversationParticipantUserIds(conversation);
+
+  if (participantUserIds.length !== 2) {
     return false;
   }
 
   let didChange = false;
-  const existingSnapshotsById = new Map(
-    (conversation.participantSnapshots || []).map((snapshot) => [
-      String(snapshot.userId),
-      snapshot,
-    ]),
-  );
   const existingStatesById = new Map(
     (conversation.participantStates || []).map((state) => [String(state.userId), state]),
   );
 
-  const nextSnapshots = conversation.participants.map((participantId) => {
-    const user = usersById.get(String(participantId));
-    const existingSnapshot =
-      existingSnapshotsById.get(String(participantId)) || null;
-
-    return user
-      ? createParticipantSnapshot(user)
-      : createFallbackParticipantSnapshot(participantId, existingSnapshot);
+  const nextStates = participantUserIds.map((participantId) => {
+    const existingState = existingStatesById.get(String(participantId)) || null;
+    return buildNormalizedParticipantState(participantId, existingState);
   });
-
-  const nextStates = conversation.participants.map((participantId) => {
-    const existingState = existingStatesById.get(String(participantId));
-
-    if (!existingState) {
-      return buildParticipantStateDefaults(participantId);
-    }
-
-    return {
-      userId: participantId,
-      isVisible: existingState.isVisible ?? true,
-      clearedAt: existingState.clearedAt || null,
-      unreadCount: Number.isFinite(existingState.unreadCount)
-        ? Math.max(0, existingState.unreadCount)
-        : 0,
-      lastReadMessageAt: existingState.lastReadMessageAt || null,
-      lastDeliveredMessageAt: existingState.lastDeliveredMessageAt || null,
-      isPinned: Boolean(existingState.isPinned),
-      isMutedMessages: Boolean(existingState.isMutedMessages),
-      isMutedCalls: Boolean(existingState.isMutedCalls),
-    };
-  });
-
-  if (
-    (conversation.participantSnapshots || []).length !== nextSnapshots.length ||
-    nextSnapshots.some((snapshot, index) => {
-      const currentSnapshot = conversation.participantSnapshots?.[index];
-      return (
-        !currentSnapshot ||
-        !idsEqual(currentSnapshot.userId, snapshot.userId) ||
-        normalizeEmail(currentSnapshot.email) !== snapshot.email ||
-        String(currentSnapshot.displayName || "") !== snapshot.displayName ||
-        String(currentSnapshot.photoURL || "") !== snapshot.photoURL
-      );
-    })
-  ) {
-    conversation.participantSnapshots = nextSnapshots;
-    didChange = true;
-  }
 
   if (
     (conversation.participantStates || []).length !== nextStates.length ||
@@ -353,18 +335,34 @@ const normalizeConversationParticipantCollections = (
     didChange = true;
   }
 
-  const nextParticipantEmails = nextSnapshots
-    .map((snapshot) => snapshot.email)
+  const currentParticipantAddresses = getConversationParticipantAddresses(conversation);
+  const nextParticipantAddresses = participantUserIds
+    .map((participantId, index) => {
+      const user = usersById.get(String(participantId));
+      return normalizeEmail(user?.email || currentParticipantAddresses[index] || "");
+    })
     .filter(Boolean);
-  const currentParticipantEmails = Array.isArray(conversation.participantEmails)
-    ? conversation.participantEmails.map((entry) => normalizeEmail(entry)).filter(Boolean)
-    : [];
+  const nextConversationKey =
+    nextParticipantAddresses.length === 2
+      ? buildConversationKey(nextParticipantAddresses[0], nextParticipantAddresses[1])
+      : conversation.conversationKey;
 
   if (
-    nextParticipantEmails.length !== currentParticipantEmails.length ||
-    nextParticipantEmails.some((email, index) => email !== currentParticipantEmails[index])
+    nextParticipantAddresses.length === 2 &&
+    (
+      !Array.isArray(conversation.participants) ||
+      conversation.participants.length !== nextParticipantAddresses.length ||
+      nextParticipantAddresses.some(
+        (email, index) => normalizeEmail(conversation.participants?.[index]) !== email,
+      )
+    )
   ) {
-    conversation.participantEmails = nextParticipantEmails;
+    conversation.participants = nextParticipantAddresses;
+    didChange = true;
+  }
+
+  if (nextParticipantAddresses.length === 2 && nextConversationKey && conversation.conversationKey !== nextConversationKey) {
+    conversation.conversationKey = nextConversationKey;
     didChange = true;
   }
 
@@ -372,80 +370,35 @@ const normalizeConversationParticipantCollections = (
 };
 
 const syncConversationParticipantMetadata = (conversation, participants = []) => {
-  let didChange = false;
-  const usersById = new Map(participants.map((participant) => [String(participant._id), participant]));
-
-  if (normalizeConversationParticipantCollections(conversation, usersById)) {
-    didChange = true;
-  }
-
-  const snapshotsById = new Map(
-    (conversation.participantSnapshots || []).map((snapshot) => [String(snapshot.userId), snapshot]),
-  );
-
-  const nextSnapshots = participants.map((participant) => {
-    const existing = snapshotsById.get(String(participant._id));
-    const nextSnapshot = createParticipantSnapshot(participant);
-
-    if (
-      !existing ||
-      normalizeEmail(existing.email) !== nextSnapshot.email ||
-      String(existing.displayName || "") !== nextSnapshot.displayName ||
-      String(existing.photoURL || "") !== nextSnapshot.photoURL
-    ) {
-      didChange = true;
-    }
-
-    return {
-      userId: participant._id,
-      email: nextSnapshot.email,
-      displayName: nextSnapshot.displayName,
-      photoURL: nextSnapshot.photoURL,
-    };
-  });
-
-  const nextParticipantEmails = nextSnapshots.map((snapshot) => snapshot.email).filter(Boolean);
-  const currentParticipantEmails = Array.isArray(conversation.participantEmails)
-    ? conversation.participantEmails.map((entry) => normalizeEmail(entry)).filter(Boolean)
-    : [];
-
-  if (
-    nextParticipantEmails.length !== currentParticipantEmails.length ||
-    nextParticipantEmails.some((email, index) => email !== currentParticipantEmails[index])
-  ) {
-    didChange = true;
-  }
-
-  if (
-    nextSnapshots.length !== (conversation.participantSnapshots || []).length ||
-    didChange
-  ) {
-    conversation.participantSnapshots = nextSnapshots;
-    conversation.participantEmails = nextParticipantEmails;
-  }
-
-  return didChange;
-};
-
-const syncConversationMetadataFromUserMap = (conversation, usersById) => {
-  const participants = conversation.participants
-    .map((participantId) => usersById.get(String(participantId)))
-    .filter(Boolean);
-
-  if (participants.length !== conversation.participants.length) {
+  if (participants.length !== 2) {
     return false;
   }
 
-  return syncConversationParticipantMetadata(conversation, participants);
+  const usersById = new Map(participants.map((participant) => [String(participant._id), participant]));
+  return normalizeConversationParticipantCollections(conversation, usersById);
 };
 
-const findConversationByParticipants = async (leftUser, rightUser) =>
-  Conversation.findOne({
+const syncConversationMetadataFromUserMap = (conversation, usersById) => {
+  return normalizeConversationParticipantCollections(conversation, usersById);
+};
+
+const findConversationByParticipants = async (leftUser, rightUser) => {
+  const preferredConversationKey = buildPreferredConversationKey(leftUser, rightUser);
+  const emailConversation = await Conversation.findOne({
+    conversationKey: preferredConversationKey,
+  });
+
+  if (emailConversation) {
+    return emailConversation;
+  }
+
+  return Conversation.findOne({
     participants: {
       $all: [leftUser._id, rightUser._id],
       $size: 2,
     },
   });
+};
 
 const getVisibleSessionItems = (conversation, userId, query = {}) => {
   const limit = clampLimit(query.sessionLimit, DEFAULT_SESSION_LIMIT);
@@ -596,21 +549,25 @@ const toMessageResponse = (message, currentUserId, conversation = null) => {
   };
 };
 
-const toParticipantSummaryFromFallback = (user, snapshot, fallbackId) => ({
-  id: user?._id?.toString() || snapshot?.userId?.toString() || String(fallbackId || ""),
+const toParticipantSummaryFromFallback = (user, email, fallbackId) => ({
+  id: user?._id?.toString() || String(fallbackId || ""),
   firebaseUid: user?.firebaseUid || "",
-  email: normalizeEmail(user?.email || snapshot?.email),
-  displayName: user?.displayName || snapshot?.displayName || snapshot?.email || "User",
-  photoURL: getPreferredPhotoUrl(user) || snapshot?.photoURL || "",
+  email: normalizeEmail(user?.email || email),
+  displayName: user?.displayName || email || "User",
+  photoURL: getPreferredPhotoUrl(user),
 });
 
 const toConversationSummary = (conversation, currentUserId, usersById, visibleLastMessage = null) => {
   const state = getParticipantState(conversation, currentUserId);
-  const otherParticipantId = conversation.participants.find(
+  const participantUserIds = getConversationParticipantUserIds(conversation);
+  const participantAddresses = getConversationParticipantAddresses(conversation);
+  const otherParticipantId = participantUserIds.find(
     (participantId) => !idsEqual(participantId, currentUserId),
   );
+  const otherParticipantIndex = participantUserIds.findIndex((participantId) =>
+    idsEqual(participantId, otherParticipantId),
+  );
   const otherParticipant = usersById.get(String(otherParticipantId));
-  const otherParticipantSnapshot = getParticipantSnapshot(conversation, otherParticipantId);
   const otherParticipantState = otherParticipantId
     ? getParticipantState(conversation, otherParticipantId)
     : null;
@@ -618,14 +575,17 @@ const toConversationSummary = (conversation, currentUserId, usersById, visibleLa
   return {
     id: conversation._id.toString(),
     conversationKey: conversation.conversationKey,
-    participants: conversation.participants.map((participantId) => {
+    participants: participantUserIds.map((participantId, index) => {
       const user = usersById.get(String(participantId));
-      const snapshot = getParticipantSnapshot(conversation, participantId);
-      return toParticipantSummaryFromFallback(user, snapshot, participantId);
+      return toParticipantSummaryFromFallback(
+        user,
+        participantAddresses[index] || "",
+        participantId,
+      );
     }),
     otherParticipant: toParticipantSummaryFromFallback(
       otherParticipant,
-      otherParticipantSnapshot,
+      otherParticipantIndex >= 0 ? participantAddresses[otherParticipantIndex] || "" : "",
       otherParticipantId,
     ),
     lastMessage: visibleLastMessage
@@ -680,9 +640,7 @@ const createPendingConversationSummary = (currentUser, otherUser, conversation =
 
 const createConversationSkeleton = (participants, conversationKey) => ({
   conversationKey,
-  participants: participants.map((participant) => new Types.ObjectId(participant._id)),
-  participantEmails: participants.map((participant) => normalizeEmail(participant.email)).filter(Boolean),
-  participantSnapshots: participants.map((participant) => createParticipantSnapshot(participant)),
+  participants: participants.map((participant) => normalizeEmail(participant.email)).filter(Boolean),
   participantStates: participants.map((participant) => ({
     userId: new Types.ObjectId(participant._id),
     isVisible: true,
@@ -758,7 +716,7 @@ const getConversationDocumentForUser = async (currentUser, conversationId) => {
 
   assertConversationParticipant(conversation, currentUser._id);
 
-  const usersById = await loadParticipantUsers(conversation.participants);
+  const usersById = await loadParticipantUsers(getConversationParticipantUserIds(conversation));
   if (normalizeConversationParticipantCollections(conversation, usersById)) {
     await conversation.save();
   }
@@ -773,7 +731,7 @@ const createSessionDocument = (conversation, currentUserId, title = "") => {
     _id: sessionId,
     createdBy: currentUserId,
     title: typeof title === "string" ? title.trim() : "",
-    visibility: conversation.participants.map((participantId) => ({
+    visibility: getConversationParticipantUserIds(conversation).map((participantId) => ({
       userId: participantId,
       isDeleted: false,
       deletedAt: null,
@@ -919,7 +877,7 @@ export const sendChatPushNotifications = async (
         conversation?._id || null,
       )
     : await loadChatNotificationRecipients(
-        conversation.participants,
+        getConversationParticipantUserIds(conversation),
         senderUser._id,
         conversation?._id || null,
       );
@@ -965,12 +923,16 @@ export const listChatUsers = async (currentUser, query = {}) => {
     .limit(limit);
 
   const conversations = await Conversation.find({
-    participants: currentUser._id,
-  }).select("_id participants updatedAt");
+    participantStates: {
+      $elemMatch: {
+        userId: currentUser._id,
+      },
+    },
+  }).select("_id participants participantStates updatedAt");
   const conversationMap = new Map();
 
   conversations.forEach((conversation) => {
-    const otherParticipantId = conversation.participants.find(
+    const otherParticipantId = getConversationParticipantUserIds(conversation).find(
       (participantId) => !idsEqual(participantId, currentUser._id),
     );
 
@@ -1015,7 +977,7 @@ const resolveConversationForMessage = async (currentUser, conversationId, payloa
 
 export const getConversationSummaryForUser = async (currentUser, conversationId) => {
   const conversation = await getConversationDocumentForUser(currentUser, conversationId);
-  const usersById = await loadParticipantUsers(conversation.participants);
+  const usersById = await loadParticipantUsers(getConversationParticipantUserIds(conversation));
   const didSyncMetadata = syncConversationMetadataFromUserMap(conversation, usersById);
 
   if (didSyncMetadata) {
@@ -1042,7 +1004,7 @@ export const startConversation = async (currentUser, participantUserId) => {
     await conversation.save();
   }
 
-  const usersById = await loadParticipantUsers(conversation.participants);
+  const usersById = await loadParticipantUsers(getConversationParticipantUserIds(conversation));
   const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
 
   return toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage);
@@ -1071,7 +1033,11 @@ export const listConversations = async (currentUser, query = {}) => {
 
   const pageItems = allVisible.slice(cursorIndex, cursorIndex + limit);
   const nextCursorSource = allVisible[cursorIndex + limit];
-  const participantIds = [...new Set(pageItems.flatMap((conversation) => conversation.participants.map(String)))];
+  const participantIds = [
+    ...new Set(
+      pageItems.flatMap((conversation) => getConversationParticipantUserIds(conversation)),
+    ),
+  ];
   const usersById = await loadParticipantUsers(participantIds);
   await Promise.all(
     pageItems.map(async (conversation) => {
@@ -1149,7 +1115,7 @@ export const openConversation = async (currentUser, conversationId, query = {}) 
   await conversation.save();
 
   const [usersById, sessionsResult, messagesResult] = await Promise.all([
-    loadParticipantUsers(conversation.participants),
+    loadParticipantUsers(getConversationParticipantUserIds(conversation)),
     listSessionsForConversation(currentUser, conversation, query),
     listMessagesForConversation(currentUser, conversation, query, clearedAt),
   ]);
@@ -1192,7 +1158,7 @@ export const markConversationAsRead = async (currentUser, conversationId, readAt
 
   await conversation.save();
 
-  const usersById = await loadParticipantUsers(conversation.participants);
+  const usersById = await loadParticipantUsers(getConversationParticipantUserIds(conversation));
   const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
 
   return {
@@ -1215,7 +1181,7 @@ export const markConversationAsDelivered = async (
     await conversation.save();
   }
 
-  const usersById = await loadParticipantUsers(conversation.participants);
+  const usersById = await loadParticipantUsers(getConversationParticipantUserIds(conversation));
   const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
 
   return {
@@ -1283,7 +1249,7 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
     session = createSessionDocument(conversation, currentUser._id, payload.sessionTitle);
   }
 
-  restoreSessionVisibilityForAll(session, conversation.participants);
+  restoreSessionVisibilityForAll(session, getConversationParticipantUserIds(conversation));
 
   const messageId = new Types.ObjectId();
   conversation.messages.push({
@@ -1295,7 +1261,7 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
     normalizedText: text.toLowerCase(),
     attachments,
     isActive: true,
-    visibility: conversation.participants.map((participantId) => ({
+    visibility: getConversationParticipantUserIds(conversation).map((participantId) => ({
       userId: participantId,
       isActive: true,
       deletedForSelfAt: null,
