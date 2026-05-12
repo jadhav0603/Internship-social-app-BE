@@ -50,6 +50,7 @@ const env = {
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || "",
   cloudinaryUploadFolder: process.env.CLOUDINARY_UPLOAD_FOLDER || "social-app/posts",
   cloudinaryChatFolder: process.env.CLOUDINARY_CHAT_FOLDER || "social-app/chat",
+  userPostsFolder: process.env.USER_POSTS_FOLDER || "user_posts",
   commentRateLimitWindowMs: parseNumber(process.env.COMMENT_RATE_LIMIT_WINDOW_MS, 60_000),
   commentRateLimitMax: parseNumber(process.env.COMMENT_RATE_LIMIT_MAX, 8),
   commentAutoHideReports: parseNumber(process.env.COMMENT_AUTO_HIDE_REPORTS, 5),
