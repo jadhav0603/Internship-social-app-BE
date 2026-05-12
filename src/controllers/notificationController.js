@@ -16,6 +16,22 @@ const findUserByFirebaseUid = async (firebaseUid) => {
   return user;
 };
 
+const getNotificationCategory = (type) => {
+  if (["friend_request", "friend_accepted"].includes(type)) {
+    return "friend_request";
+  }
+
+  return "interaction";
+};
+
+const getNotificationCta = (type) => {
+  if (["friend_request", "friend_accepted"].includes(type)) {
+    return "view_profile";
+  }
+
+  return "view_post";
+};
+
 const toNotificationResponse = (doc) => {
   const actor = doc.actorId;
 
@@ -26,6 +42,8 @@ const toNotificationResponse = (doc) => {
     postId: doc.postId?.toString() || null,
     commentId: doc.commentId?.toString() || null,
     requestId: doc.requestId?.toString() || null,
+    category: getNotificationCategory(doc.type),
+    cta: getNotificationCta(doc.type),
     actor: actor
       ? {
           id: actor._id?.toString() || "",
