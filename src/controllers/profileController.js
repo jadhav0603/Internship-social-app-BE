@@ -9,7 +9,8 @@ const getAuthenticatedUid = (req) => req.user?.uid || req.authUser?.uid || "";
 
 export const getMyProfile = async (req, res) => {
   try {
-    const profile = await getProfileByFirebaseUid(getAuthenticatedUid(req));
+    const authUid = getAuthenticatedUid(req);
+    const profile = await getProfileByFirebaseUid(authUid);
 
     if (!profile) {
       return res.status(404).json({
@@ -20,7 +21,10 @@ export const getMyProfile = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: profile,
+      data: {
+        ...profile,
+        isOwnProfile: true,
+      },
     });
   } catch (error) {
     return res.status(400).json({
@@ -32,6 +36,7 @@ export const getMyProfile = async (req, res) => {
 
 export const getProfileByIdParam = async (req, res) => {
   try {
+    const authUid = getAuthenticatedUid(req);
     const profile = await getProfileById(req.params?.userId || "");
 
     if (!profile) {
@@ -43,7 +48,10 @@ export const getProfileByIdParam = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: profile,
+      data: {
+        ...profile,
+        isOwnProfile: profile.firebaseUid === authUid,
+      },
     });
   } catch (error) {
     return res.status(400).json({
@@ -101,6 +109,7 @@ export const updateMyProfile = async (req, res) => {
 
 export const getProfileByIdForViewer = async (req, res) => {
   try {
+    const authUid = getAuthenticatedUid(req);
     const profile = await getProfileById(req.params?.userId || "");
 
     if (!profile) {
@@ -112,7 +121,10 @@ export const getProfileByIdForViewer = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: profile,
+      data: {
+        ...profile,
+        isOwnProfile: profile.firebaseUid === authUid,
+      },
     });
   } catch (error) {
     return res.status(400).json({
@@ -124,6 +136,7 @@ export const getProfileByIdForViewer = async (req, res) => {
 
 export const getUserProfile = async (req, res) => {
   try {
+    const authUid = getAuthenticatedUid(req);
     const profile = await getProfileByIdentifier(req.params?.identifier);
 
     if (!profile) {
@@ -135,7 +148,10 @@ export const getUserProfile = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: profile,
+      data: {
+        ...profile,
+        isOwnProfile: profile.firebaseUid === authUid,
+      },
     });
   } catch (error) {
     return res.status(400).json({

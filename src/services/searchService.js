@@ -343,14 +343,22 @@ const buildTagSearchPipeline = ({ keyword, limit }) => {
   ];
 };
 
-const mapUserSearchResult = (user) => ({
-  _id: user._id.toString(),
-  id: user._id.toString(),
-  firebaseUid: user.firebaseUid || "",
-  displayName: user.displayName || "",
-  bio: user.bio || "",
-  photoURL: user.photoURL || user.googlePhotoURL || "",
-});
+const mapUserSearchResult = (user, authFirebaseUid = "") => {
+  const normalizedAuthUid = String(authFirebaseUid || "").trim();
+  const normalizedFirebaseUid = String(user.firebaseUid || "").trim();
+  const isOwnProfile = Boolean(normalizedAuthUid) && normalizedFirebaseUid === normalizedAuthUid;
+
+  return {
+    _id: user._id.toString(),
+    id: user._id.toString(),
+    firebaseUid: user.firebaseUid || "",
+    displayName: user.displayName || "",
+    bio: user.bio || "",
+    photoURL: user.profileImage || user.photoURL || user.googlePhotoURL || "",
+    isOwnProfile,
+    isCurrentUser: isOwnProfile,
+  };
+};
 
 const mapPostSearchResult = (post) => ({
   _id: post._id.toString(),
@@ -409,12 +417,12 @@ const buildPlaceResults = (posts) => {
   return Array.from(placesMap.values()).map(({ postsCount, ...place }) => place);
 };
 
-const runUserSearch = async (keyword, page, limit) => {
+const runUserSearch = async (keyword, page, limit, authFirebaseUid = "") => {
   const records = await User.aggregate(buildUserSearchPipeline({ keyword, page, limit }));
   const hasMore = records.length > limit;
 
   return {
-    items: records.slice(0, limit).map(mapUserSearchResult),
+    items: records.slice(0, limit).map((user) => mapUserSearchResult(user, authFirebaseUid)),
     hasMore,
   };
 };
@@ -468,10 +476,9 @@ const trackConfirmedSearch = async (keyword) => {
 export const searchContent = async (params = {}, authFirebaseUid = "") => {
   await ensureDatabaseConnection();
   const { keyword, page, limit, persistRecent } = resolveSearchOptions(params);
-  void authFirebaseUid;
 
   const [usersResult, postsResult, tagsResult] = await Promise.all([
-    runUserSearch(keyword, page, limit),
+    runUserSearch(keyword, page, limit, authFirebaseUid),
     runPostSearch(keyword, page, limit),
     runTagSearch(keyword, limit),
   ]);
