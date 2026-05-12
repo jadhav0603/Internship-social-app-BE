@@ -10,6 +10,11 @@ const DEFAULT_TRENDING_LIMIT = 10;
 const MAX_TRENDING_LIMIT = 20;
 const MIN_QUERY_LENGTH = 2;
 const MAX_KEYWORD_LENGTH = 100;
+const SEARCH_CACHE_TTL_MS = 30 * 1000;
+const TRENDING_CACHE_TTL_MS = 2 * 60 * 1000;
+
+const searchCache = new Map();
+let trendingCache = null;
 
 class SearchServiceError extends Error {
   constructor(message, statusCode = 400) {
@@ -48,6 +53,27 @@ const buildPagination = (page, limit, hasMore) => ({
   limit,
   hasMore,
 });
+
+const getSearchCacheKey = ({ keyword, page, limit }) =>
+  `${keyword.toLowerCase()}::${page}::${limit}`;
+
+const getCachedValue = (cache, key) => {
+  const cached = cache.get(key);
+
+  if (!cached || cached.expiresAt <= Date.now()) {
+    cache.delete(key);
+    return null;
+  }
+
+  return cached.value;
+};
+
+const setCachedValue = (cache, key, value, ttlMs) => {
+  cache.set(key, {
+    expiresAt: Date.now() + ttlMs,
+    value,
+  });
+};
 
 const validateKeyword = (keyword) => {
   if (!keyword) {
@@ -470,6 +496,18 @@ export const searchContent = async (params = {}, authFirebaseUid = "") => {
   await ensureDatabaseConnection();
   const { keyword, page, limit, persistRecent } = resolveSearchOptions(params);
   void authFirebaseUid;
+  const cacheKey = getSearchCacheKey({ keyword, page, limit });
+  const cachedResult = getCachedValue(searchCache, cacheKey);
+
+  if (cachedResult) {
+    if (persistRecent) {
+      trackConfirmedSearch(keyword).catch((error) => {
+        console.error("Failed to update trending search metadata:", error);
+      });
+    }
+
+    return cachedResult;
+  }
 
   const [usersResult, postsResult, tagsResult] = await Promise.all([
     runUserSearch(keyword, page, limit),
@@ -485,7 +523,7 @@ export const searchContent = async (params = {}, authFirebaseUid = "") => {
     }
   }
 
-  return {
+  const result = {
     success: true,
     query: keyword,
     data: {
@@ -496,6 +534,10 @@ export const searchContent = async (params = {}, authFirebaseUid = "") => {
     },
     pagination: buildPagination(page, limit, usersResult.hasMore || postsResult.hasMore),
   };
+
+  setCachedValue(searchCache, cacheKey, result, SEARCH_CACHE_TTL_MS);
+
+  return result;
 };
 
 export const getRecentSearches = async (firebaseUid) => {
@@ -515,6 +557,10 @@ export const getTrendingSearches = async (params = {}) => {
   await ensureDatabaseConnection();
   const { limit } = resolveTrendingOptions(params);
 
+  if (trendingCache && trendingCache.limit >= limit && trendingCache.expiresAt > Date.now()) {
+    return trendingCache.items.slice(0, limit);
+  }
+
   const records = await TrendingSearch.find({})
     .sort({ count: -1, updatedAt: -1 })
     .limit(limit)
@@ -525,8 +571,16 @@ export const getTrendingSearches = async (params = {}) => {
     })
     .lean();
 
-  return records.map((record) => ({
+  const items = records.map((record) => ({
     keyword: record.keyword,
     count: record.count,
   }));
+
+  trendingCache = {
+    expiresAt: Date.now() + TRENDING_CACHE_TTL_MS,
+    limit,
+    items,
+  };
+
+  return items;
 };

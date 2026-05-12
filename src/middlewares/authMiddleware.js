@@ -38,7 +38,12 @@ export const requireFirebaseAuth = async (req, res, next) => {
 
 export const optionalFirebaseAuth = async (req, res, next) => {
   try {
-    const token = getBearerToken(req.headers.authorization);
+    const token =
+      extractFirebaseToken(req.headers.authorization) ||
+      extractFirebaseToken(req.headers.Authorization) ||
+      extractFirebaseToken(req.headers["x-firebase-token"]) ||
+      extractFirebaseToken(req.query?.token) ||
+      extractFirebaseToken(req.body?.token);
 
     if (!token) {
       return next();

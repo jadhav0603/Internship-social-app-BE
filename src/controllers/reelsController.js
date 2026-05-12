@@ -1,4 +1,5 @@
 import Post from "../models/postModel.js";
+import Bookmark from "../models/bookmarkModel.js";
 import FriendRequest from "../models/friendRequestModel.js";
 import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
@@ -78,6 +79,17 @@ export const getReelsFeed = async (req, res) => {
       currentUser = await User.findOne({ firebaseUid: req.authUser.uid }).lean();
     } catch (_) {}
 
+    const currentUserBookmarkPostIds = currentUser?._id
+      ? new Set(
+          (
+            await Bookmark.find({
+              userId: currentUser._id,
+              postId: { $in: reels.map((reel) => reel._id) },
+            }).select("postId")
+          ).map((bookmark) => bookmark.postId.toString()),
+        )
+      : new Set();
+
     const reelsWithMetadata = await Promise.all(
       reels.map(async (reel) => {
         const reelId = reel._id;
@@ -99,6 +111,8 @@ export const getReelsFeed = async (req, res) => {
             ])
           : [false, false];
         const isFollowing = !!existingConnection[0] || !!existingConnection[1];
+        const savesCount = await Bookmark.countDocuments({ postId: reelId });
+        const isBookmarked = currentUserBookmarkPostIds.has(reelId.toString());
           
         const isLiked = false; // Dummy value for UI functionality
 
@@ -116,6 +130,8 @@ export const getReelsFeed = async (req, res) => {
             : null,
           isLiked: !!isLiked,
           isFollowing: !!isFollowing,
+          isBookmarked,
+          savesCount,
         };
       })
     );

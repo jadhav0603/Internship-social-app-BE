@@ -758,16 +758,15 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "" }) =>
     : `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`;
   let bookmarkedPostIds = new Set();
   let likedPostIds = new Set();
-  if (viewerFirebaseUid) {
-    const user = await User.findOne({ firebaseUid: viewerFirebaseUid });
-    if (user) {
-      const postIds = results.map(p => p._id);
-      const bookmarks = await Bookmark.find({ userId: user._id, postId: { $in: postIds } }).select("postId");
-      bookmarkedPostIds = new Set(bookmarks.map(b => b.postId.toString()));
+  if (viewerContext.viewerUserId && results.length > 0) {
+    const postIds = results.map(p => p._id);
+    const [bookmarks, likes] = await Promise.all([
+      Bookmark.find({ userId: viewerContext.viewerUserId, postId: { $in: postIds } }).select("postId"),
+      Like.find({ userId: viewerContext.viewerUserId, targetType: "post", targetId: { $in: postIds } }).select("targetId"),
+    ]);
 
-      const likes = await Like.find({ userId: user._id, targetType: "post", targetId: { $in: postIds } }).select("targetId");
-      likedPostIds = new Set(likes.map(l => l.targetId.toString()));
-    }
+    bookmarkedPostIds = new Set(bookmarks.map(b => b.postId.toString()));
+    likedPostIds = new Set(likes.map(l => l.targetId.toString()));
   }
 
   return {
@@ -792,19 +791,21 @@ export const toggleSavePost = async (firebaseUid, postId) => {
 
   if (existingBookmark) {
     await Bookmark.findByIdAndDelete(existingBookmark._id);
-    const post = await Post.findByIdAndUpdate(postId, { $inc: { savesCount: -1 } }, { new: true });
+    const savesCount = await Bookmark.countDocuments({ postId });
+    await Post.findByIdAndUpdate(postId, { savesCount }, { new: true });
     return {
       isBookmarked: false,
       action: "unsaved",
-      savesCount: post?.savesCount || 0,
+      savesCount,
     };
   } else {
     await Bookmark.create({ userId: author._id, postId });
-    const post = await Post.findByIdAndUpdate(postId, { $inc: { savesCount: 1 } }, { new: true });
+    const savesCount = await Bookmark.countDocuments({ postId });
+    await Post.findByIdAndUpdate(postId, { savesCount }, { new: true });
     return {
       isBookmarked: true,
       action: "saved",
-      savesCount: post?.savesCount || 0,
+      savesCount,
     };
   }
 };
