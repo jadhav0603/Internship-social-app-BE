@@ -75,3 +75,32 @@ export const markOneRead = async ({ notificationId, recipientId }) =>
  */
 export const markAllReadForUser = async ({ recipientId }) =>
   Notification.updateMany({ recipientId, isRead: false }, { $set: { isRead: true } });
+
+/**
+ * Convert an existing friend_request notification to friend_accepted.
+ * Used for the receiver who accepted the request so the same request card can
+ * transition to a "you are now friends" state.
+ */
+export const promoteFriendRequestNotificationToAccepted = async ({ recipientId, requestId }) => {
+  if (!recipientId || !requestId) {
+    return null;
+  }
+
+  return Notification.findOneAndUpdate(
+    {
+      recipientId,
+      requestId,
+      type: "friend_request",
+    },
+    {
+      $set: {
+        type: "friend_accepted",
+        isRead: false,
+      },
+    },
+    {
+      sort: { createdAt: -1 },
+      new: true,
+    },
+  );
+};

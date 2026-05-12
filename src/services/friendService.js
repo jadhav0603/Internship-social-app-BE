@@ -4,6 +4,7 @@ import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
 import { createAndPushNotification } from "./notificationService.js";
 import { NOTIFICATION_TYPE } from "../models/notificationModel.js";
+import { promoteFriendRequestNotificationToAccepted } from "../repositories/notificationRepository.js";
 
 class ServiceError extends Error {
   constructor(message, statusCode) {
@@ -92,6 +93,8 @@ const findActorByFirebaseUid = async (firebaseUid) => {
   return user;
 };
 
+const getNotificationActorName = (user) => user?.displayName || user?.email || "Someone";
+
 const createFriendship = async (userId1, userId2) => {
   const { userA, userB } = normalizePair(userId1, userId2);
 
@@ -165,14 +168,37 @@ export const sendFriendRequest = async (firebaseUid, receiverIdRaw) => {
 
     await createFriendship(actor._id, receiverId);
 
+    await promoteFriendRequestNotificationToAccepted({
+      recipientId: actor._id,
+      requestId: reversePendingRequest._id,
+    });
+
     await createAndPushNotification({
       recipientId: receiverId.toString(),
       actorId: actor._id.toString(),
       type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
       requestId: reversePendingRequest._id.toString(),
       title: "Friend request accepted",
-      body: `${actor.displayName || "Someone"} accepted your friend request.`,
-      data: { actorId: actor._id.toString() },
+      body: `${getNotificationActorName(actor)} accepted your friend request.`,
+      data: {
+        actorId: actor._id.toString(),
+        requestId: reversePendingRequest._id.toString(),
+        cta: "view_profile",
+      },
+    });
+
+    await createAndPushNotification({
+      recipientId: actor._id.toString(),
+      actorId: receiverId.toString(),
+      type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
+      requestId: reversePendingRequest._id.toString(),
+      title: "You are now friends",
+      body: `You are now friends with ${getNotificationActorName(receiver)}.`,
+      data: {
+        actorId: receiverId.toString(),
+        requestId: reversePendingRequest._id.toString(),
+        cta: "view_profile",
+      },
     });
 
     return {
@@ -245,14 +271,39 @@ export const respondToFriendRequest = async (firebaseUid, requestIdRaw, action) 
   if (action === "accept") {
     await createFriendship(request.senderId, request.receiverId);
 
+    const sender = await User.findById(request.senderId).select("displayName email");
+
+    await promoteFriendRequestNotificationToAccepted({
+      recipientId: actor._id,
+      requestId: request._id,
+    });
+
     await createAndPushNotification({
       recipientId: request.senderId.toString(),
       actorId: actor._id.toString(),
       type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
       requestId: request._id.toString(),
       title: "Friend request accepted",
-      body: `${actor.displayName || "Someone"} accepted your friend request.`,
-      data: { actorId: actor._id.toString(), requestId: request._id.toString() },
+      body: `${getNotificationActorName(actor)} accepted your friend request.`,
+      data: {
+        actorId: actor._id.toString(),
+        requestId: request._id.toString(),
+        cta: "view_profile",
+      },
+    });
+
+    await createAndPushNotification({
+      recipientId: actor._id.toString(),
+      actorId: request.senderId.toString(),
+      type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
+      requestId: request._id.toString(),
+      title: "You are now friends",
+      body: `You are now friends with ${getNotificationActorName(sender)}.`,
+      data: {
+        actorId: request.senderId.toString(),
+        requestId: request._id.toString(),
+        cta: "view_profile",
+      },
     });
   }
 

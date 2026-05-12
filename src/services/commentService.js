@@ -116,6 +116,28 @@ const loadPostOrThrow = async (postId) => {
   return post;
 };
 
+const isObjectIdString = (value = "") => /^[a-f\d]{24}$/i.test(String(value).trim());
+
+const resolvePostOwnerId = async (post) => {
+  const authorId = post?.author?.toString?.() || "";
+  if (authorId) {
+    return authorId;
+  }
+
+  const rawUserId = String(post?.userId || "").trim();
+  if (isObjectIdString(rawUserId)) {
+    return rawUserId;
+  }
+
+  const firebaseUid = String(post?.firebaseUid || "").trim();
+  if (!firebaseUid) {
+    return "";
+  }
+
+  const owner = await User.findOne({ firebaseUid }).select("_id");
+  return owner?._id?.toString?.() || "";
+};
+
 const loadCommentOrThrow = async (commentId) => {
   const normalizedCommentId = toObjectId(commentId, "commentId");
   const comment = await findCommentById(normalizedCommentId);
@@ -256,6 +278,31 @@ const sendReplyNotification = async ({ reply, parentComment, actor }) => {
   });
 };
 
+const sendPostCommentNotification = async ({ comment, post, actor }) => {
+  const postOwnerId = await resolvePostOwnerId(post);
+  const actorId = actor?._id?.toString?.() || "";
+
+  if (!postOwnerId || !actorId || postOwnerId === actorId) {
+    return;
+  }
+
+  await createAndPushNotification({
+    recipientId: postOwnerId,
+    actorId,
+    type: NOTIFICATION_TYPE.COMMENT,
+    postId: post._id?.toString?.() || null,
+    commentId: comment._id?.toString?.() || null,
+    title: "New comment",
+    body: `${actor.displayName || actor.email || "Someone"} commented on your post.`,
+    data: {
+      postId: post._id?.toString?.() || "",
+      commentId: comment._id?.toString?.() || "",
+      actorId,
+      cta: "view_post",
+    },
+  });
+};
+
 /**
  * Send push notifications to all mentioned users.
  * Fires all pushes in parallel and swallows individual failures.
@@ -350,6 +397,12 @@ export const createComment = async ({ postId, currentUser, text, mentionedUserId
   emitPostRoomEvent(post._id, "comment:created", {
     postId: post._id.toString(),
     comment: response,
+  });
+
+  await sendPostCommentNotification({
+    comment,
+    post,
+    actor: currentUser,
   });
 
   // Fire mention notifications (non-blocking)
@@ -680,4 +733,3 @@ export const pinComment = async ({ commentId, currentUser, isPinned }) => {
 
   return response;
 };
-
