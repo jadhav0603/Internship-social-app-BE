@@ -19,9 +19,7 @@ const userRoom = (userId) => `user:${userId}`;
 let ioInstance = null;
 const onlineUsers = new Map();
 
-const socketLog = (event, details = {}) => {
-  console.log(`[chat-socket] ${event}`, details);
-};
+const socketLog = (_event, _details = {}) => {};
 
 const getCorsOriginMatcher = () => {
   const origins = env.socketCorsOrigins

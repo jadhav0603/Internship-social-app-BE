@@ -70,6 +70,7 @@ export const getFeedPosts = async (req, res) => {
   try {
     const cursor = req.query.cursor || null;
     const limit = parseInt(req.query.limit, 10) || 10;
+
     const data = await getFeed({
       cursor,
       limit,
@@ -92,7 +93,7 @@ export const toggleSavePostController = async (req, res) => {
   try {
     const data = await toggleSavePost(
       getAuthenticatedUid(req),
-      req.params.postId,
+      req.params?.postId,
     );
 
     return res.status(200).json({
@@ -102,7 +103,7 @@ export const toggleSavePostController = async (req, res) => {
   } catch (error) {
     return res.status(400).json({
       success: false,
-      message: error.message || "Unable to update saved post state.",
+      message: error.message || "Unable to update saved post.",
     });
   }
 };

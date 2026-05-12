@@ -45,9 +45,10 @@ const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const toPublicUser = (user) => ({
   id: user._id.toString(),
+  firebaseUid: user.firebaseUid || "",
   displayName: user.displayName,
   email: user.email,
-  photoURL: user.photoURL,
+  photoURL: user.profileImage || user.photoURL || user.googlePhotoURL || "",
 });
 
 const extractId = (value) => {
@@ -365,6 +366,34 @@ export const getFriendList = async (firebaseUid, page, limit) => {
     message: "Friend list fetched successfully.",
     data: {
       items: items.map(toPublicUser),
+      page: paging.page,
+      limit: paging.limit,
+      total,
+    },
+  };
+};
+
+export const getUserDirectory = async (firebaseUid, page, limit) => {
+  const actor = await findActorByFirebaseUid(firebaseUid);
+  const paging = parsePagination(page, limit);
+
+  const [items, total] = await Promise.all([
+    User.find({ _id: { $ne: actor._id } })
+      .select("firebaseUid displayName email photoURL profileImage googlePhotoURL lastLoginAt createdAt")
+      .sort({ lastLoginAt: -1, createdAt: -1 })
+      .skip(paging.skip)
+      .limit(paging.limit),
+    User.countDocuments({ _id: { $ne: actor._id } }),
+  ]);
+
+  return {
+    statusCode: 200,
+    message: "User directory fetched successfully.",
+    data: {
+      items: items.map((user) => ({
+        ...toPublicUser(user),
+        lastLoginAt: user.lastLoginAt,
+      })),
       page: paging.page,
       limit: paging.limit,
       total,
