@@ -14,13 +14,13 @@ const normalizeBio = (bio) => (typeof bio === "string" ? bio.trim() : "");
 
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
 
-const getResolvedProfileImage = (user) => normalizePhotoUrl(user?.profileImage);
+const getResolvedCoverImage = (user) => normalizePhotoUrl(user?.coverImg);
 
 const getResolvedGooglePhotoUrl = (user) =>
-  normalizePhotoUrl(user?.googlePhotoURL) || normalizePhotoUrl(user?.photoURL);
+  normalizePhotoUrl(user?.googlePhotoURL);
 
 const getResolvedDisplayPhotoUrl = (user) =>
-  getResolvedProfileImage(user) || getResolvedGooglePhotoUrl(user);
+  normalizePhotoUrl(user?.photoURL) || getResolvedGooglePhotoUrl(user);
 
 const getProfilePostsFilter = (user) => {
   const mongoUserId = user?._id ? user._id.toString() : "";
@@ -45,6 +45,34 @@ const getProfilePostsFilter = (user) => {
   };
 };
 
+const getExistingFriendIds = async (userId) => {
+  const friendships = await Friendship.find({
+    $or: [{ userA: userId }, { userB: userId }],
+  }).select("userA userB");
+
+  if (friendships.length === 0) {
+    return [];
+  }
+
+  const candidateIds = Array.from(
+    new Set(
+      friendships
+        .map((row) => (row.userA.equals(userId) ? row.userB.toString() : row.userA.toString()))
+        .filter(Boolean),
+    ),
+  );
+
+  if (candidateIds.length === 0) {
+    return [];
+  }
+
+  const existingUsers = await User.find({
+    _id: { $in: candidateIds.map((id) => new mongoose.Types.ObjectId(id)) },
+  }).select("_id");
+
+  return existingUsers.map((user) => user._id.toString());
+};
+
 const toProfilePost = (post) => {
   const mediaType = post.media?.resourceType || post.mediaType || "image";
   const mediaUrl = post.media?.secureUrl || normalizePhotoUrl(post.mediaUrl);
@@ -63,12 +91,10 @@ const toProfilePost = (post) => {
 
 const getProfilePayload = async (user) => {
   const profilePostsFilter = getProfilePostsFilter(user);
-  const [profilePosts, postsCount, friendsCount] = await Promise.all([
+  const [profilePosts, postsCount, friendIds] = await Promise.all([
     Post.find(profilePostsFilter).sort({ createdAt: -1 }).lean(),
     Post.countDocuments(profilePostsFilter),
-    Friendship.countDocuments({
-      $or: [{ userA: user._id }, { userB: user._id }],
-    }),
+    getExistingFriendIds(user._id),
   ]);
 
   return {
@@ -77,7 +103,7 @@ const getProfilePayload = async (user) => {
     email: user.email,
     displayName: user.displayName,
     photoURL: getResolvedDisplayPhotoUrl(user),
-    profileImage: getResolvedProfileImage(user),
+    coverImg: getResolvedCoverImage(user),
     googlePhotoURL: getResolvedGooglePhotoUrl(user),
     bio: user.bio || "",
     fcmToken: user.fcmToken,
@@ -86,7 +112,7 @@ const getProfilePayload = async (user) => {
     lastLoginAt: user.lastLoginAt,
     profileStats: {
       posts: postsCount,
-      friends: friendsCount,
+      friends: friendIds.length,
     },
     profilePosts: profilePosts.map(toProfilePost),
     createdAt: user.createdAt,
@@ -176,16 +202,12 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
     nextUpdates.bio = nextBio;
   }
 
-  const hasProfileImageUpdate =
-    Object.prototype.hasOwnProperty.call(updates, "profileImage") ||
-    Object.prototype.hasOwnProperty.call(updates, "photoURL");
+  if (Object.prototype.hasOwnProperty.call(updates, "photoURL")) {
+    nextUpdates.photoURL = normalizePhotoUrl(updates.photoURL);
+  }
 
-  if (hasProfileImageUpdate) {
-    const nextProfileImage = normalizePhotoUrl(updates.profileImage ?? updates.photoURL);
-    const nextGooglePhotoURL = getResolvedGooglePhotoUrl(currentUser);
-
-    nextUpdates.profileImage = nextProfileImage;
-    nextUpdates.photoURL = nextProfileImage || nextGooglePhotoURL;
+  if (Object.prototype.hasOwnProperty.call(updates, "coverImg")) {
+    nextUpdates.coverImg = normalizePhotoUrl(updates.coverImg);
   }
 
   if (hasDisplayNameChange) {

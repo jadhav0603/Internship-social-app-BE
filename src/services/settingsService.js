@@ -93,8 +93,21 @@ const toBlockedAccountsResponse = (blockedAccounts = []) =>
     }))
     .filter((entry) => entry.id && entry.username);
 
+const toFavouriteAccountsResponse = (favouriteAccounts = []) =>
+  favouriteAccounts
+    .map((entry) => ({
+      id: entry?._id?.toString() || "",
+      accountId: entry?.userId?.toString() || "",
+      firebaseUid: entry?.firebaseUid || "",
+      username: entry?.username || entry?.displayName || entry?.email || "",
+      displayName: entry?.displayName || entry?.username || "",
+      email: entry?.email || "",
+      favouritedAt: entry?.favouritedAt || null,
+    }))
+    .filter((entry) => entry.id && entry.username);
+
 const toSettingsResponse = (user, settings) => {
-  const resolvedPhotoURL = user.photoURL || user.profileImage || user.googlePhotoURL || "";
+  const resolvedPhotoURL = user.photoURL || user.googlePhotoURL || "";
   const rawProfile = settings.profile?.toObject ? settings.profile.toObject() : settings.profile || {};
   const resolvedAbout = rawProfile.bio || user.bio || "";
   const resolvedProfile = {
@@ -128,6 +141,7 @@ const toSettingsResponse = (user, settings) => {
         updatedAt: settings.timeUsage?.updatedAt || null,
       },
       blockedAccounts: toBlockedAccountsResponse(settings.blockedAccounts),
+      favouriteAccounts: toFavouriteAccountsResponse(settings.favouriteAccounts),
       createdAt: settings.createdAt,
       updatedAt: settings.updatedAt,
     },
@@ -491,6 +505,8 @@ const normalizeBlockedName = (name) => {
   return cleaned;
 };
 
+const normalizeFavouriteName = (name) => normalizeBlockedName(name);
+
 const findUserByBlockName = async (requestedName) => {
   const requestedNameRegex = new RegExp(`^${escapeRegex(requestedName)}$`, "i");
   const requestedEmail = requestedName.toLowerCase();
@@ -525,6 +541,8 @@ const findUserByBlockName = async (requestedName) => {
   return matchedUser;
 };
 
+const findUserByFavouriteName = async (requestedName) => findUserByBlockName(requestedName);
+
 const findUserByBlockAccountId = async (accountIdRaw) => {
   if (typeof accountIdRaw !== "string" || !accountIdRaw.trim()) {
     throw httpError(400, "accountId is required.");
@@ -542,6 +560,8 @@ const findUserByBlockAccountId = async (accountIdRaw) => {
 
   return matchedUser;
 };
+
+const findUserByFavouriteAccountId = async (accountIdRaw) => findUserByBlockAccountId(accountIdRaw);
 
 const isAlreadyBlocked = (blockedAccounts = [], matchedUser) => {
   const matchedUserId = matchedUser._id.toString();
@@ -566,14 +586,34 @@ const isAlreadyBlocked = (blockedAccounts = [], matchedUser) => {
   });
 };
 
+const isAlreadyFavourited = (favouriteAccounts = [], matchedUser) => {
+  const matchedUserId = matchedUser._id.toString();
+  const matchedFirebaseUid = String(matchedUser.firebaseUid || "").trim();
+  const matchedEmail = normalizeLower(matchedUser.email);
+
+  return favouriteAccounts.some((entry) => {
+    const favouriteUserId = entry?.userId?.toString() || "";
+    const favouriteFirebaseUid = String(entry?.firebaseUid || "").trim();
+    const favouriteEmail = normalizeLower(entry?.email);
+
+    return (
+      (favouriteUserId && favouriteUserId === matchedUserId) ||
+      (favouriteFirebaseUid && favouriteFirebaseUid === matchedFirebaseUid) ||
+      (favouriteEmail && favouriteEmail === matchedEmail)
+    );
+  });
+};
+
 const toBlockSuggestion = (user, friendIdSet) => ({
   id: user._id.toString(),
   displayName: user.displayName || user.email?.split("@")[0] || "User",
   username: user.displayName || user.email?.split("@")[0] || "user",
   email: user.email || "",
-  photoURL: user.photoURL || user.profileImage || user.googlePhotoURL || "",
+  photoURL: user.photoURL || user.googlePhotoURL || "",
   isFriend: friendIdSet.has(user._id.toString()),
 });
+
+const toFavouriteSuggestion = (user, friendIdSet) => toBlockSuggestion(user, friendIdSet);
 
 const toCandidateScore = (candidate, normalizedQuery) => {
   const displayName = normalizeLower(candidate.displayName);
@@ -802,7 +842,7 @@ export const getBlockAccountSuggestions = async (authUser, payload = {}) => {
       ...baseMatch,
       _id: { $in: friendObjectIds, $nin: excludedObjectIds },
     })
-      .select("displayName email photoURL profileImage googlePhotoURL")
+      .select("displayName email photoURL googlePhotoURL")
       .sort({ displayName: 1, email: 1 })
       .limit(limit);
 
@@ -814,7 +854,7 @@ export const getBlockAccountSuggestions = async (authUser, payload = {}) => {
     ...baseMatch,
     $or: [{ displayName: queryRegex }, { email: queryRegex }],
   })
-    .select("displayName email photoURL profileImage googlePhotoURL")
+    .select("displayName email photoURL googlePhotoURL")
     .limit(Math.max(limit * 6, 40));
 
   const rankedCandidates = users
@@ -896,6 +936,150 @@ export const unblockAccount = async (authUser, blockedAccountId) => {
   await settings.save();
 
   return toBlockedAccountsResponse(settings.blockedAccounts);
+};
+
+export const getFavouriteAccounts = async (authUser) => {
+  const user = await ensureUser(authUser);
+  const settings = await ensureSettings(user._id);
+  return toFavouriteAccountsResponse(settings.favouriteAccounts);
+};
+
+export const getFavouriteAccountSuggestions = async (authUser, payload = {}) => {
+  const user = await ensureUser(authUser);
+  const settings = await ensureSettings(user._id);
+
+  const normalizedQuery = typeof payload.q === "string" ? payload.q.trim() : "";
+  const parsedLimit = Number(payload.limit);
+  const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(Math.floor(parsedLimit), 1), 25) : 12;
+
+  const [friendIdSet, favouriteAccounts] = await Promise.all([
+    getFriendIdSet(user._id),
+    Promise.resolve(settings.favouriteAccounts || []),
+  ]);
+
+  const favouriteUserIdSet = new Set(
+    favouriteAccounts
+      .map((entry) => entry?.userId?.toString())
+      .filter(Boolean),
+  );
+  const excludedUserIds = [user._id.toString(), ...Array.from(favouriteUserIdSet)];
+  const excludedObjectIds = excludedUserIds
+    .filter((entry) => mongoose.Types.ObjectId.isValid(entry))
+    .map((entry) => new mongoose.Types.ObjectId(entry));
+
+  const baseMatch = {
+    _id: { $nin: excludedObjectIds },
+  };
+
+  let users = [];
+
+  if (!normalizedQuery) {
+    const friendObjectIds = Array.from(friendIdSet)
+      .filter((entry) => mongoose.Types.ObjectId.isValid(entry))
+      .map((entry) => new mongoose.Types.ObjectId(entry));
+
+    if (friendObjectIds.length === 0) {
+      return [];
+    }
+
+    users = await User.find({
+      ...baseMatch,
+      _id: { $in: friendObjectIds, $nin: excludedObjectIds },
+    })
+      .select("displayName email photoURL profileImage googlePhotoURL")
+      .sort({ displayName: 1, email: 1 })
+      .limit(limit);
+
+    return users.map((entry) => toFavouriteSuggestion(entry, friendIdSet));
+  }
+
+  const queryRegex = new RegExp(escapeRegex(normalizedQuery), "i");
+  users = await User.find({
+    ...baseMatch,
+    $or: [{ displayName: queryRegex }, { email: queryRegex }],
+  })
+    .select("displayName email photoURL profileImage googlePhotoURL")
+    .limit(Math.max(limit * 6, 40));
+
+  const rankedCandidates = users
+    .map((entry) => toFavouriteSuggestion(entry, friendIdSet))
+    .sort((left, right) => {
+      const leftScore = toCandidateScore(left, normalizeLower(normalizedQuery));
+      const rightScore = toCandidateScore(right, normalizeLower(normalizedQuery));
+      if (leftScore !== rightScore) {
+        return leftScore - rightScore;
+      }
+
+      const leftName = normalizeLower(left.displayName);
+      const rightName = normalizeLower(right.displayName);
+      if (leftName !== rightName) {
+        return leftName.localeCompare(rightName);
+      }
+
+      return normalizeLower(left.email).localeCompare(normalizeLower(right.email));
+    })
+    .slice(0, limit);
+
+  return rankedCandidates;
+};
+
+export const favouriteAccount = async (authUser, payload = {}) => {
+  const user = await ensureUser(authUser);
+  const settings = await ensureSettings(user._id);
+  const favouriteAccounts = settings.favouriteAccounts || [];
+  const requestedAccountId = payload.accountId ?? payload.userId ?? payload.id;
+  const matchedUser = requestedAccountId
+    ? await findUserByFavouriteAccountId(requestedAccountId)
+    : await findUserByFavouriteName(normalizeFavouriteName(payload.name ?? payload.username ?? ""));
+
+  if (matchedUser.firebaseUid === authUser.uid) {
+    throw httpError(400, "You cannot favourite your own account.");
+  }
+
+  if (isAlreadyFavourited(favouriteAccounts, matchedUser)) {
+    throw httpError(409, "This account is already in favourites.");
+  }
+
+  const favouriteName = (
+    matchedUser.displayName ||
+    matchedUser.email?.split("@")[0] ||
+    `user-${matchedUser._id.toString().slice(-6)}`
+  ).trim();
+
+  favouriteAccounts.unshift({
+    userId: matchedUser._id,
+    firebaseUid: matchedUser.firebaseUid || "",
+    displayName: matchedUser.displayName || favouriteName,
+    email: matchedUser.email || "",
+    username: favouriteName,
+    favouritedAt: new Date(),
+  });
+
+  settings.set("favouriteAccounts", favouriteAccounts);
+  await settings.save();
+  return toFavouriteAccountsResponse(settings.favouriteAccounts);
+};
+
+export const unfavouriteAccount = async (authUser, favouriteAccountId) => {
+  if (typeof favouriteAccountId !== "string" || !favouriteAccountId.trim()) {
+    throw httpError(400, "favouriteAccountId is required.");
+  }
+
+  const user = await ensureUser(authUser);
+  const settings = await ensureSettings(user._id);
+  const currentFavourites = settings.favouriteAccounts || [];
+  const nextFavourites = currentFavourites.filter(
+    (entry) => entry._id?.toString() !== favouriteAccountId,
+  );
+
+  if (nextFavourites.length === currentFavourites.length) {
+    throw httpError(404, "Favourite account not found.");
+  }
+
+  settings.set("favouriteAccounts", nextFavourites);
+  await settings.save();
+
+  return toFavouriteAccountsResponse(settings.favouriteAccounts);
 };
 
 export const changePassword = async (authUser, payload = {}) => {
