@@ -975,6 +975,7 @@ export const getPostsCollection = async ({
   location = "",
   postId = "",
   tag = "",
+  viewerFirebaseUid = "",
 } = {}) => {
   const resolvedLimit = Math.min(parsePositiveInteger(limit, DEFAULT_RESULTS_LIMIT), MAX_RESULTS_LIMIT);
   const query = await buildPostListingQuery({
@@ -988,9 +989,31 @@ export const getPostsCollection = async ({
     postId,
     query,
   });
+  let bookmarkedPostIds = new Set();
+  let likedPostIds = new Set();
+
+  if (viewerFirebaseUid) {
+    const user = await User.findOne({ firebaseUid: viewerFirebaseUid });
+
+    if (user) {
+      const postIds = result.posts.map(post => post._id);
+      const [bookmarks, likes] = await Promise.all([
+        Bookmark.find({ userId: user._id, postId: { $in: postIds } }).select("postId"),
+        Like.find({ userId: user._id, targetType: "post", targetId: { $in: postIds } }).select("targetId"),
+      ]);
+
+      bookmarkedPostIds = new Set(bookmarks.map(bookmark => bookmark.postId.toString()));
+      likedPostIds = new Set(likes.map(like => like.targetId.toString()));
+    }
+  }
 
   return {
-    posts: result.posts.map((post) => toPostResponse(post, post.author)),
+    posts: result.posts.map((post) => {
+      const response = toPostResponse(post, post.author);
+      response.isBookmarked = bookmarkedPostIds.has(response.id);
+      response.isLiked = likedPostIds.has(response.id);
+      return response;
+    }),
     nextCursor: result.nextCursor,
   };
 };

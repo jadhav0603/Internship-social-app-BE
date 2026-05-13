@@ -55,6 +55,7 @@ export const getFilteredPosts = async (req, res) => {
       location: req.query.location,
       postId: req.query.postId,
       tag: req.query.tag,
+      viewerFirebaseUid: getAuthenticatedUid(req),
     });
 
     return res.status(200).json({
