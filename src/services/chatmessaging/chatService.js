@@ -82,6 +82,13 @@ const buildMessagePreview = (message) => {
     return message.text ? message.text.slice(0, 160) : "Photo";
   }
 
+  if (message.type === "shared_content") {
+    const label = message.sharedContent?.contentType === "reel" ? "Reel" : "Post";
+    return message.sharedContent?.caption
+      ? `Shared a ${label}: ${message.sharedContent.caption.slice(0, 80)}`
+      : `Shared a ${label}`;
+  }
+
   if (message.type === "media") {
     return message.text ? message.text.slice(0, 160) : "Media message";
   }
@@ -345,6 +352,7 @@ const toMessageResponse = (message, currentUserId, conversation = null) => {
     type: message.type,
     text: isGloballyDeleted ? "" : message.text,
     attachments: isGloballyDeleted ? [] : message.attachments,
+    sharedContent: isGloballyDeleted ? null : (message.sharedContent || null),
     isActive: selfVisibility?.isActive ?? true,
     editedAt: message.editedAt,
     deletedForEveryoneAt: message.deletedForEveryoneAt,
@@ -850,7 +858,9 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
       /^\p{Emoji_Presentation}|\p{Extended_Pictographic}/u.test(
         text.replace(/\s+/g, ""),
       ));
-  const type = attachments.length
+  const type = payload.type === "shared_content" && payload.sharedContent
+    ? "shared_content"
+    : attachments.length
     ? attachments.every((attachment) => attachment.kind === "image")
       ? text
         ? "media"
@@ -862,7 +872,7 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
     ? "media"
     : "text";
 
-  if (!text && attachments.length === 0) {
+  if (!text && attachments.length === 0 && !payload.sharedContent) {
     throw new Error("Message text or attachments are required.");
   }
 
@@ -885,6 +895,42 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
   restoreSessionVisibilityForAll(session, conversation.participants);
 
   const messageId = new Types.ObjectId();
+  const sharedContent =
+    payload.sharedContent && typeof payload.sharedContent === "object"
+      ? {
+          contentType:
+            payload.sharedContent.contentType === "reel" ? "reel" : "post",
+          postId: ensureObjectId(
+            payload.sharedContent.postId,
+            "shared content post id",
+          ),
+          thumbnailUrl:
+            typeof payload.sharedContent.thumbnailUrl === "string"
+              ? payload.sharedContent.thumbnailUrl.trim()
+              : "",
+          mediaUrl:
+            typeof payload.sharedContent.mediaUrl === "string"
+              ? payload.sharedContent.mediaUrl.trim()
+              : "",
+          caption:
+            typeof payload.sharedContent.caption === "string"
+              ? payload.sharedContent.caption.slice(0, 200).trim()
+              : "",
+          authorName:
+            typeof payload.sharedContent.authorName === "string"
+              ? payload.sharedContent.authorName.trim()
+              : "",
+          authorAvatar:
+            typeof payload.sharedContent.authorAvatar === "string"
+              ? payload.sharedContent.authorAvatar.trim()
+              : "",
+          authorId:
+            typeof payload.sharedContent.authorId === "string"
+              ? payload.sharedContent.authorId.trim()
+              : "",
+        }
+      : null;
+
   conversation.messages.push({
     _id: messageId,
     sessionId: session._id,
@@ -893,6 +939,7 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
     text,
     normalizedText: text.toLowerCase(),
     attachments,
+    sharedContent,
     isActive: true,
     visibility: conversation.participants.map((participantId) => ({
       userId: participantId,

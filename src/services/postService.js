@@ -285,7 +285,7 @@ const buildNextCursor = (posts, hasMore) => {
 
 const buildPostListingQuery = async ({ authorId, location, tag }) => {
   const query = {
-    isActive: true,
+    isActive: { $ne: false },
   };
   const normalizedAuthorId = normalizeText(authorId);
   const normalizedLocation = normalizeText(location);
@@ -784,9 +784,9 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", fire
   const collectedPosts = [];
   let exhausted = false;
 
-  while (collectedPosts.length < safeLimit && scanRounds < maxScanRounds) {
+  while (collectedPosts.length <= safeLimit && scanRounds < maxScanRounds) {
     const query = {
-      isActive: true,
+      isActive: { $ne: false },
       ...(buildCursorQuery(scanCursor) || {}),
     };
 
@@ -853,7 +853,7 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", fire
     });
 
     visibleBatch.forEach((post) => {
-      if (collectedPosts.length < safeLimit) {
+      if (collectedPosts.length <= safeLimit) {
         collectedPosts.push(post);
       }
     });
@@ -868,10 +868,11 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", fire
     }
   }
 
-  const results = collectedPosts.slice(0, safeLimit);
-  const nextCursor = exhausted || results.length === 0
-    ? null
-    : `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`;
+  const hasExtra = collectedPosts.length > safeLimit;
+  const results = hasExtra ? collectedPosts.slice(0, safeLimit) : collectedPosts;
+  const nextCursor = hasExtra
+    ? `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`
+    : null;
   let bookmarkedPostIds = new Set();
   let likedPostIds = new Set();
   if (viewerFirebaseUid) {
