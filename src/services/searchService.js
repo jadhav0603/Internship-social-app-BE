@@ -466,10 +466,9 @@ const trackConfirmedSearch = async (keyword) => {
   await incrementTrendingKeyword(keyword, normalizedKeyword);
 };
 
-export const searchContent = async (params = {}, authFirebaseUid = "") => {
+export const searchContent = async (params = {}) => {
   await ensureDatabaseConnection();
   const { keyword, page, limit, persistRecent } = resolveSearchOptions(params);
-  void authFirebaseUid;
 
   const [usersResult, postsResult, tagsResult] = await Promise.all([
     runUserSearch(keyword, page, limit),
