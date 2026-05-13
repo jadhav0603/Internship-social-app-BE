@@ -2,6 +2,9 @@ import { ensureDatabaseConnection, isDatabaseReady } from "../config/database.js
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
 
+const DEFAULT_AVATAR_URL =
+  "https://res.cloudinary.com/dkrmoi6r8/image/upload/v1778671126/image-Photoroom_cw8izx.png";
+
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
 
 const getResolvedProfileImage = (user) => normalizePhotoUrl(user?.profileImage);
@@ -10,7 +13,10 @@ const getResolvedGooglePhotoUrl = (user) =>
   normalizePhotoUrl(user?.googlePhotoURL) || normalizePhotoUrl(user?.photoURL);
 
 const getResolvedDisplayPhotoUrl = (user) =>
-  getResolvedProfileImage(user) || getResolvedGooglePhotoUrl(user);
+  getResolvedProfileImage(user) ||
+  normalizePhotoUrl(user?.googlePhotoURL) ||
+  normalizePhotoUrl(user?.photoURL) ||
+  DEFAULT_AVATAR_URL;
 
 const getPrimaryProvider = (firebaseUser = {}) => {
   const signInProvider = firebaseUser.firebase?.sign_in_provider;
@@ -71,6 +77,11 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
   const firebaseDisplayName = normalizeDisplayName(getDisplayName(firebaseUser));
   const nextGooglePhotoURL = normalizePhotoUrl(firebaseUser.picture || existingUser?.googlePhotoURL || "");
   const nextProfileImage = normalizePhotoUrl(existingUser?.profileImage || "");
+  const nextPhotoURL =
+    nextProfileImage ||
+    nextGooglePhotoURL ||
+    normalizePhotoUrl(existingUser?.photoURL) ||
+    DEFAULT_AVATAR_URL;
   const update = {
     firebaseUid: firebaseUser.uid,
     email: firebaseUser.email || "",
@@ -78,7 +89,7 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
     displayName: requestedDisplayName || existingDisplayName || firebaseDisplayName,
     googlePhotoURL: nextGooglePhotoURL,
     profileImage: nextProfileImage,
-    photoURL: nextProfileImage || nextGooglePhotoURL,
+    photoURL: nextPhotoURL,
     provider: getPrimaryProvider(firebaseUser),
     emailVerified: getEmailVerifiedValue(firebaseUser),
     lastLoginAt: new Date(),
