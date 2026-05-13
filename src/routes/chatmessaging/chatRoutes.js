@@ -10,6 +10,7 @@ import {
   editMessageController,
   listChatUsersController,
   listConversationsController,
+  markConversationReadController,
   muteConversationController,
   openConversationController,
   pinConversationController,
@@ -30,11 +31,12 @@ chatRouter.post("/conversations", startConversationController);
 chatRouter.get("/conversations", listConversationsController);
 chatRouter.get("/users", listChatUsersController);
 chatRouter.get("/conversations/:conversationId", openConversationController);
+chatRouter.patch("/conversations/:conversationId/read", markConversationReadController);
 chatRouter.post("/conversations/:conversationId/sessions", createSessionController);
 chatRouter.post("/conversations/:conversationId/messages", sendMessageController);
 chatRouter.post(
   "/media",
-  chatMediaUpload.array("files", 6),
+  chatMediaUpload.any(),
   uploadChatMediaController,
 );
 chatRouter.post("/conversations/:conversationId/pin", pinConversationController);
