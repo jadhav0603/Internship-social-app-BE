@@ -3,6 +3,7 @@ import Bookmark from "../models/bookmarkModel.js";
 import FriendRequest from "../models/friendRequestModel.js";
 import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
+import Conversation from "../models/chatmessaging/conversationModel.js";
 import { sendFriendRequest, serviceErrorToResponse } from "../services/friendService.js";
 import { buildLikeSummaryMap } from "../repositories/reactionRepository.js";
 import env from "../config/env.js";
@@ -52,6 +53,107 @@ const getPlayableVideoUrl = (reel = {}) => {
   }
 
   return `https://res.cloudinary.com/${env.cloudinaryCloudName}/video/upload/vc_h264,q_auto:good/${publicId}.mp4`;
+};
+
+const normalizeIdList = (value) => {
+  if (Array.isArray(value)) {
+    return value;
+  }
+
+  if (typeof value === "string" && value.trim()) {
+    return [value];
+  }
+
+  return [];
+};
+
+const getShareReceiverIds = (body = {}) =>
+  Array.from(
+    new Set(
+      [
+        ...normalizeIdList(body.receiverIds),
+        ...normalizeIdList(body.userIds),
+        ...normalizeIdList(body.receiverId),
+      ]
+        .map((value) => normalizeText(value))
+        .filter(Boolean),
+    ),
+  );
+
+const buildConversationKey = (leftValue, rightValue) =>
+  [String(leftValue), String(rightValue)].sort().join(":");
+
+const buildShareConversationSkeleton = (currentUser, receiver) => {
+  const leftEmail = normalizeText(currentUser.email).toLowerCase();
+  const rightEmail = normalizeText(receiver.email).toLowerCase();
+  const participants =
+    leftEmail && rightEmail
+      ? [leftEmail, rightEmail].sort()
+      : [currentUser._id.toString(), receiver._id.toString()].sort();
+
+  return {
+    conversationKey: leftEmail && rightEmail
+      ? buildConversationKey(leftEmail, rightEmail)
+      : buildConversationKey(currentUser._id, receiver._id),
+    participants,
+    participantStates: [
+      {
+        userId: currentUser._id,
+        isVisible: true,
+        clearedAt: null,
+        unreadCount: 0,
+        lastReadMessageAt: null,
+        lastDeliveredMessageAt: null,
+        isPinned: false,
+        isMutedMessages: false,
+        isMutedCalls: false,
+      },
+      {
+        userId: receiver._id,
+        isVisible: true,
+        clearedAt: null,
+        unreadCount: 0,
+        lastReadMessageAt: null,
+        lastDeliveredMessageAt: null,
+        isPinned: false,
+        isMutedMessages: false,
+        isMutedCalls: false,
+      },
+    ],
+    sessions: [],
+    messages: [],
+  };
+};
+
+const ensureShareConversation = async (currentUser, receiver) => {
+  const emailConversationKey =
+    normalizeText(currentUser.email).toLowerCase() && normalizeText(receiver.email).toLowerCase()
+      ? buildConversationKey(
+          normalizeText(currentUser.email).toLowerCase(),
+          normalizeText(receiver.email).toLowerCase(),
+        )
+      : "";
+
+  let conversation = emailConversationKey
+    ? await Conversation.findOne({ conversationKey: emailConversationKey })
+    : null;
+
+  if (!conversation) {
+    conversation = await Conversation.findOne({
+      participants: {
+        $all: [currentUser._id.toString(), receiver._id.toString()],
+        $size: 2,
+      },
+    });
+  }
+
+  if (!conversation) {
+    conversation = await Conversation.create(
+      buildShareConversationSkeleton(currentUser, receiver),
+    );
+  }
+
+  return conversation;
 };
 
 export const getReelsFeed = async (req, res) => {
@@ -220,17 +322,137 @@ export const shareReel = async (req, res) => {
   try {
     const { id } = req.params;
     const post = await Post.findById(id);
+    const currentUser = await User.findOne({ firebaseUid: req.authUser.uid });
+    const receiverIds = getShareReceiverIds(req.body);
 
     if (!post) {
       return res.status(404).json({ success: false, message: "Reel not found." });
     }
 
-    post.sharesCount += 1;
+    if (!currentUser) {
+      return res.status(404).json({ success: false, message: "User not found." });
+    }
+
+    if (receiverIds.length === 0) {
+      return res.status(400).json({ success: false, message: "receiverIds are required." });
+    }
+
+    const senderId = currentUser._id.toString();
+    const eligibleReceiverIds = receiverIds.filter((receiverId) => receiverId !== senderId);
+
+    if (eligibleReceiverIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "At least one valid receiverId is required.",
+      });
+    }
+
+    const sharedWith = [];
+
+    for (const receiverId of eligibleReceiverIds) {
+      const receiver = await User.findById(receiverId);
+
+      if (!receiver) {
+        return res.status(404).json({
+          success: false,
+          message: "One or more receivers were not found.",
+        });
+      }
+
+      const conversation = await ensureShareConversation(currentUser, receiver);
+
+      let sessionId = conversation.sessions?.[0]?._id || null;
+
+      if (!sessionId) {
+        conversation.sessions.push({
+          createdBy: currentUser._id,
+          title: "Reel share",
+          visibility: [
+            {
+              userId: currentUser._id,
+              isDeleted: false,
+              deletedAt: null,
+            },
+            {
+              userId: receiver._id,
+              isDeleted: false,
+              deletedAt: null,
+            },
+          ],
+          lastMessageAt: null,
+          lastMessageId: null,
+          messageCount: 0,
+        });
+        sessionId = conversation.sessions[conversation.sessions.length - 1]._id;
+      }
+
+      const sharePayload = {
+        kind: "reel_share",
+        postId: post._id.toString(),
+        senderId: currentUser._id.toString(),
+        receiverId: receiver._id.toString(),
+        sharedAt: new Date().toISOString(),
+      };
+
+      const alreadyRecorded = Array.isArray(conversation.messages)
+        ? conversation.messages.some((entry) => {
+            const text = normalizeText(entry.text);
+            return (
+              entry.sessionId?.toString?.() === sessionId.toString() &&
+              entry.senderId?.toString?.() === currentUser._id.toString() &&
+              text === JSON.stringify(sharePayload)
+            );
+          })
+        : false;
+
+      if (!alreadyRecorded) {
+        conversation.messages.push({
+          sessionId,
+          senderId: currentUser._id,
+          type: "media",
+          text: JSON.stringify(sharePayload),
+          normalizedText: "reel_share",
+          attachments: [
+            {
+              kind: "video",
+              url: getPlayableVideoUrl(post),
+              thumbnailUrl: post.media?.thumbnailUrl || "",
+              mimeType: "video/mp4",
+              fileName: post._id.toString(),
+              size: 0,
+              width: null,
+              height: null,
+              duration: null,
+              publicId: post.media?.publicId || "",
+              resourceType: "video",
+            },
+          ],
+          isActive: true,
+          visibility: conversation.participantStates.map((state) => ({
+            userId: state.userId,
+            isActive: true,
+            deletedForSelfAt: null,
+          })),
+        });
+
+        await conversation.save();
+      }
+
+      sharedWith.push({
+        conversationId: conversation._id.toString(),
+        receiverId: receiver._id.toString(),
+      });
+    }
+
+    post.sharesCount += sharedWith.length;
     await post.save();
 
     return res.status(200).json({
       success: true,
-      data: { sharesCount: post.sharesCount },
+      data: {
+        sharesCount: post.sharesCount,
+        sharedWith,
+      },
     });
   } catch (error) {
     console.error("[shareReel] Error:", error);
