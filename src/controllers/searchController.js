@@ -11,7 +11,7 @@ const getErrorMessage = (error, fallbackMessage) => error?.message || fallbackMe
 
 export const searchGlobalContent = async (req, res) => {
   try {
-    const response = await searchContent(req.query);
+    const response = await searchContent(req.query, req.authUser?.uid || "");
 
     return res.status(200).json(response);
   } catch (error) {
