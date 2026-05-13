@@ -4,7 +4,8 @@ import User from "../models/userModel.js";
 import { createCommentDocument, countComments, findCommentById, listComments, saveCommentDocument } from "../repositories/commentRepository.js";
 import { buildLikeSummaryMap } from "../repositories/reactionRepository.js";
 import env from "../config/env.js";
-import { sendPushToUser } from "./notificationService.js";
+import { createAndPushNotification } from "./notificationService.js";
+import { NOTIFICATION_TYPE } from "../models/notificationModel.js";
 import { emitPostRoomEvent } from "../socket/commentSocket.js";
 import { AppError, parsePagination, toObjectId } from "../utils/errors.js";
 
@@ -113,6 +114,28 @@ const loadPostOrThrow = async (postId) => {
   }
 
   return post;
+};
+
+const isObjectIdString = (value = "") => /^[a-f\d]{24}$/i.test(String(value).trim());
+
+const resolvePostOwnerId = async (post) => {
+  const authorId = post?.author?.toString?.() || "";
+  if (authorId) {
+    return authorId;
+  }
+
+  const rawUserId = String(post?.userId || "").trim();
+  if (isObjectIdString(rawUserId)) {
+    return rawUserId;
+  }
+
+  const firebaseUid = String(post?.firebaseUid || "").trim();
+  if (!firebaseUid) {
+    return "";
+  }
+
+  const owner = await User.findOne({ firebaseUid }).select("_id");
+  return owner?._id?.toString?.() || "";
 };
 
 const loadCommentOrThrow = async (commentId) => {
@@ -238,22 +261,46 @@ const sendReplyNotification = async ({ reply, parentComment, actor }) => {
     return;
   }
 
-  const result = await sendPushToUser({
-    userId: targetUserId,
+  await createAndPushNotification({
+    recipientId: targetUserId,
+    actorId: actor._id.toString(),
+    type: NOTIFICATION_TYPE.COMMENT_REPLY,
+    postId: reply.postId?.toString() || null,
+    commentId: parentComment._id?.toString() || null,
     title: "New reply",
     body: `${actor.displayName || actor.email || "Someone"} replied to your comment.`,
     data: {
-      type: "comment_reply",
-      postId: reply.postId.toString(),
-      commentId: parentComment._id.toString(),
-      replyId: reply._id.toString(),
+      postId: reply.postId?.toString() || "",
+      commentId: parentComment._id?.toString() || "",
+      replyId: reply._id?.toString() || "",
       actorId: actor._id.toString(),
     },
   });
+};
 
-  if (!result.success && result.reason !== "firebase_not_configured") {
-    console.warn("Push notification failed (comment reply):", result.message || result.reason);
+const sendPostCommentNotification = async ({ comment, post, actor }) => {
+  const postOwnerId = await resolvePostOwnerId(post);
+  const actorId = actor?._id?.toString?.() || "";
+
+  if (!postOwnerId || !actorId || postOwnerId === actorId) {
+    return;
   }
+
+  await createAndPushNotification({
+    recipientId: postOwnerId,
+    actorId,
+    type: NOTIFICATION_TYPE.COMMENT,
+    postId: post._id?.toString?.() || null,
+    commentId: comment._id?.toString?.() || null,
+    title: "New comment",
+    body: `${actor.displayName || actor.email || "Someone"} commented on your post.`,
+    data: {
+      postId: post._id?.toString?.() || "",
+      commentId: comment._id?.toString?.() || "",
+      actorId,
+      cta: "view_post",
+    },
+  });
 };
 
 /**
@@ -274,19 +321,21 @@ const sendMentionNotifications = async ({ mentions, comment, actor, post }) => {
     commentId ||
     "";
   const actorName = actor.displayName || actor.email?.split("@")[0] || "Someone";
-  // Trim body to 80 chars
   const bodyPreview = (comment.text || "").slice(0, 80);
 
   await Promise.allSettled(
     mentions
-      .filter((u) => u._id.toString() !== actorId) // skip self-mention
+      .filter((u) => u._id.toString() !== actorId)
       .map((user) =>
-        sendPushToUser({
-          userId: user._id.toString(),
+        createAndPushNotification({
+          recipientId: user._id.toString(),
+          actorId,
+          type: NOTIFICATION_TYPE.COMMENT_MENTION,
+          postId: postId || null,
+          commentId: commentId || null,
           title: `${actorName} mentioned you`,
           body: bodyPreview || "You were mentioned in a comment.",
           data: {
-            type: "comment_mention",
             postId: postId || "",
             commentId: commentId || "",
             topLevelCommentId,
@@ -348,6 +397,12 @@ export const createComment = async ({ postId, currentUser, text, mentionedUserId
   emitPostRoomEvent(post._id, "comment:created", {
     postId: post._id.toString(),
     comment: response,
+  });
+
+  await sendPostCommentNotification({
+    comment,
+    post,
+    actor: currentUser,
   });
 
   // Fire mention notifications (non-blocking)
@@ -678,4 +733,3 @@ export const pinComment = async ({ commentId, currentUser, isPinned }) => {
 
   return response;
 };
-

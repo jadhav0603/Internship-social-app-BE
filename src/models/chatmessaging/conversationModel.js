@@ -153,6 +153,7 @@ const participantStateSchema = new Schema(
   },
 );
 
+
 const lastMessageSchema = new Schema(
   {
     messageId: {
@@ -294,8 +295,9 @@ const conversationSchema = new Schema(
     participants: {
       type: [
         {
-          type: Schema.Types.ObjectId,
-          ref: "User",
+          type: String,
+          trim: true,
+          lowercase: true,
           required: true,
         },
       ],
@@ -306,6 +308,7 @@ const conversationSchema = new Schema(
         message: "A conversation must have exactly two participants.",
       },
     },
+    
     participantStates: {
       type: [participantStateSchema],
       validate: {
