@@ -5,6 +5,7 @@ import {
   getFilteredPosts,
   getFeedPosts,
   getPostByIdController,
+  softDeleteAuthenticatedPost,
   toggleSavePostController,
 } from "../controllers/postsController.js";
 
@@ -46,6 +47,12 @@ postRouter.get(
   "/:postId",
   requireFirebaseAuth,
   getPostByIdController,
+);
+
+postRouter.delete(
+  "/:postId",
+  requireFirebaseAuth,
+  softDeleteAuthenticatedPost,
 );
 
 export default postRouter;
