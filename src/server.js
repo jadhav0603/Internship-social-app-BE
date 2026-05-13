@@ -10,7 +10,6 @@ import { ensureLikeIndexes } from "./models/reactionModel.js";
 const startServer = async () => {
   try {
     await connectDatabase();
-    await ensureLikeIndexes();
   } catch (error) {
     console.error("MongoDB connection failed:", error.message);
     process.exit(1);
@@ -29,6 +28,9 @@ const startServer = async () => {
 
   httpServer.listen(env.port, env.socketHost, () => {
     console.log(`Server running on ${env.socketHost}:${env.port}`);
+    
+    // Run background tasks without blocking server startup
+    ensureLikeIndexes().catch(err => console.error("Index sync failed:", err));
   });
 };
 

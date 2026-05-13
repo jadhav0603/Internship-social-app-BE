@@ -104,7 +104,7 @@ const messageSchema = new Schema(
     },
     type: {
       type: String,
-      enum: ["text", "media", "image", "emoji", "system"],
+      enum: ["text", "media", "image", "emoji", "system", "shared_content"],
       default: "text",
     },
     text: {
@@ -138,6 +138,30 @@ const messageSchema = new Schema(
     visibility: {
       type: [messageVisibilitySchema],
       default: [],
+    },
+    sharedContent: {
+      type: new Schema(
+        {
+          contentType: {
+            type: String,
+            enum: ["post", "reel"],
+            required: true,
+          },
+          postId: {
+            type: Schema.Types.ObjectId,
+            ref: "Post",
+            required: true,
+          },
+          thumbnailUrl: { type: String, trim: true, default: "" },
+          mediaUrl: { type: String, trim: true, default: "" },
+          caption: { type: String, trim: true, default: "" },
+          authorName: { type: String, trim: true, default: "" },
+          authorAvatar: { type: String, trim: true, default: "" },
+          authorId: { type: String, trim: true, default: "" },
+        },
+        { _id: false },
+      ),
+      default: null,
     },
   },
   {
