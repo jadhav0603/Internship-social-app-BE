@@ -114,6 +114,8 @@ export const listFriends = async (req, res) => {
       req.query?.userId,
       req.query?.page,
       req.query?.limit,
+      req.query?.q,
+      req.query?.sort,
     );
     return res.status(result.statusCode).json({
       success: true,
@@ -204,6 +206,8 @@ export const listMutualFriends = async (req, res) => {
       req.params.targetUserId,
       req.query?.page,
       req.query?.limit,
+      req.query?.q,
+      req.query?.sort,
     );
     return res.status(result.statusCode).json({
       success: true,

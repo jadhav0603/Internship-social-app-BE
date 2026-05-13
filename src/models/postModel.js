@@ -257,6 +257,7 @@ postSchema.pre("validate", function validatePostContent() {
   }
 });
 
+postSchema.index({ isActive: 1, createdAt: -1, _id: -1 }, { name: "post_feed_page_idx" });
 postSchema.index({ createdAt: -1 });
 postSchema.index({ isActive: 1, createdAt: -1, _id: -1 }, { name: "post_feed_page_idx" });
 postSchema.index({ firebaseUid: 1, isActive: 1, createdAt: -1 }, { name: "post_firebase_profile_idx" });
