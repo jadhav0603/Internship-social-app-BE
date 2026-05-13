@@ -3,8 +3,10 @@ import {
   getPostsByFirebaseUid,
   getPostsCollection,
   getFeed,
+  softDeletePost,
   toggleSavePost,
 } from "../services/postService.js";
+import Post from "../models/postModel.js";
 
 const getAuthenticatedUid = (req) =>
   req.user?.uid || req.authUser?.uid || "";
@@ -104,6 +106,49 @@ export const toggleSavePostController = async (req, res) => {
     return res.status(400).json({
       success: false,
       message: error.message || "Unable to update saved post.",
+    });
+  }
+};
+
+export const getPostByIdController = async (req, res) => {
+  try {
+    const post = await Post.findById(req.params.postId)
+      .populate("author", "displayName photoURL firebaseUid");
+
+    if (!post || post.isActive === false) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found or no longer available.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: post,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Unable to fetch post.",
+    });
+  }
+};
+
+export const softDeleteAuthenticatedPost = async (req, res) => {
+  try {
+    const data = await softDeletePost(
+      getAuthenticatedUid(req),
+      req.params?.postId,
+    );
+
+    return res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message || "Unable to delete post.",
     });
   }
 };

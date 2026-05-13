@@ -285,7 +285,7 @@ const buildNextCursor = (posts, hasMore) => {
 
 const buildPostListingQuery = async ({ authorId, location, tag }) => {
   const query = {
-    isActive: true,
+    isActive: { $ne: false },
   };
   const normalizedAuthorId = normalizeText(authorId);
   const normalizedLocation = normalizeText(location);
@@ -466,6 +466,7 @@ const toPostResponse = (post, user) => {
     sharesCount: post.sharesCount,
     isLiked: false,
     isBookmarked: false,
+    isActive: post.isActive !== false,
     createdAt: post.createdAt.toISOString(),
     aspectRatio: hasMediaObject ? post.media.aspectRatio || 1 : 1,
     privacy: post.privacy,
@@ -567,6 +568,47 @@ export const createPost = async (firebaseUid, payload = {}) => {
   const post = await Post.create(postPayload);
 
   return toPostResponse(post, author);
+};
+
+export const softDeletePost = async (firebaseUid, postId) => {
+  const normalizedPostId = normalizeText(postId);
+
+  if (!mongoose.Types.ObjectId.isValid(normalizedPostId)) {
+    throw new Error("A valid post id is required.");
+  }
+
+  const author = await User.findOne({ firebaseUid }).select("_id firebaseUid");
+  const ownershipFilters = [{ firebaseUid }, { userId: firebaseUid }];
+
+  if (author?._id) {
+    ownershipFilters.push({ author: author._id });
+    ownershipFilters.push({ userId: author._id.toString() });
+  }
+
+  const post = await Post.findOneAndUpdate(
+    {
+      _id: normalizedPostId,
+      isActive: true,
+      $or: ownershipFilters,
+    },
+    {
+      $set: {
+        isActive: false,
+      },
+    },
+    {
+      new: true,
+    },
+  );
+
+  if (!post) {
+    throw new Error("Post not found or you do not have permission to delete it.");
+  }
+
+  return {
+    id: post._id.toString(),
+    isActive: false,
+  };
 };
 
 const getAuthorIdFromPost = (post) => {
@@ -784,9 +826,9 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", fire
   const collectedPosts = [];
   let exhausted = false;
 
-  while (collectedPosts.length < safeLimit && scanRounds < maxScanRounds) {
+  while (collectedPosts.length <= safeLimit && scanRounds < maxScanRounds) {
     const query = {
-      isActive: true,
+      isActive: { $ne: false },
       ...(buildCursorQuery(scanCursor) || {}),
     };
 
@@ -853,7 +895,7 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", fire
     });
 
     visibleBatch.forEach((post) => {
-      if (collectedPosts.length < safeLimit) {
+      if (collectedPosts.length <= safeLimit) {
         collectedPosts.push(post);
       }
     });
@@ -868,10 +910,11 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", fire
     }
   }
 
-  const results = collectedPosts.slice(0, safeLimit);
-  const nextCursor = exhausted || results.length === 0
-    ? null
-    : `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`;
+  const hasExtra = collectedPosts.length > safeLimit;
+  const results = hasExtra ? collectedPosts.slice(0, safeLimit) : collectedPosts;
+  const nextCursor = hasExtra
+    ? `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`
+    : null;
   let bookmarkedPostIds = new Set();
   let likedPostIds = new Set();
   if (viewerFirebaseUid) {

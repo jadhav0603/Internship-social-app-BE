@@ -14,6 +14,7 @@ import {
   openConversationController,
   pinConversationController,
   sendMessageController,
+  shareContentToChatsController,
   startConversationController,
   uploadChatMediaController,
 } from "../../controllers/chatmessaging/chatController.js";
@@ -45,5 +46,6 @@ chatRouter.delete("/messages/:messageId", deleteMessageForSelfController);
 chatRouter.delete("/messages/:messageId/everyone", deleteMessageForEveryoneController);
 chatRouter.post("/conversations/:conversationId/messages/delete", deleteMessagesController);
 chatRouter.delete("/sessions/:sessionId", deleteSessionController);
+chatRouter.post("/share-content", shareContentToChatsController);
 
 export default chatRouter;
