@@ -9,6 +9,7 @@ import {
   markConversationAsDelivered,
   markConversationAsRead,
   openConversation,
+  sendChatPushNotifications,
   sendMessage,
 } from "../../services/chatmessaging/chatService.js";
 import { CHAT_SOCKET_EVENTS } from "./socketEvents.js";
@@ -425,9 +426,10 @@ export const initializeChatSocket = (httpServer) => {
         });
         const result = await sendMessage(currentUser, payload.conversationId, payload);
         const senderId = currentUser._id.toString();
+        const resolvedConversationId = result.message.conversationId;
         let conversationSummary = await getConversationSummaryForUser(
           currentUser,
-          payload.conversationId,
+          resolvedConversationId,
         );
         const recipientIds = conversationSummary.participants
           .map((participant) => participant.id)
@@ -456,15 +458,23 @@ export const initializeChatSocket = (httpServer) => {
             continue;
           }
 
-          await markConversationAsDelivered(recipientUser, payload.conversationId, result.message.createdAt);
+          await markConversationAsDelivered(
+            recipientUser,
+            resolvedConversationId,
+            result.message.createdAt,
+          );
         }
+
+        const offlineRecipientIds = recipientIds.filter(
+          (recipientId) => getRoomSize(userRoom(recipientId)) === 0,
+        );
 
         conversationSummary = await getConversationSummaryForUser(
           currentUser,
-          payload.conversationId,
+          resolvedConversationId,
         );
         const realtimePayload = {
-          conversationId: payload.conversationId,
+          conversationId: resolvedConversationId,
           conversation: conversationSummary,
           session: result.session,
           message: result.message,
@@ -479,11 +489,24 @@ export const initializeChatSocket = (httpServer) => {
         };
 
         await emitConversationRefresh(conversationSummary, currentUser, realtimePayload, socket.id);
+
+        if (offlineRecipientIds.length > 0) {
+          await sendChatPushNotifications(
+            {
+              _id: resolvedConversationId,
+              participants: recipientIds,
+            },
+            currentUser,
+            result.message,
+            { recipientIds: offlineRecipientIds },
+          );
+        }
+
         if (recipientIds.length > 0) {
           ioInstance.to(socket.id).emit(
             CHAT_SOCKET_EVENTS.MESSAGE_STATUS,
             buildStatusPayload({
-              conversationId: payload.conversationId,
+              conversationId: resolvedConversationId,
               messageId: result.message.id,
               status:
                 realtimePayload.message.seenAt ||
@@ -498,13 +521,13 @@ export const initializeChatSocket = (httpServer) => {
               clientMessageId: realtimePayload.meta.clientMessageId,
             }),
           );
-          await emitConversationSummaryUpdate(payload.conversationId, [
+          await emitConversationSummaryUpdate(resolvedConversationId, [
             senderId,
             ...recipientIds,
           ]);
         }
-        ioInstance.to(conversationRoom(payload.conversationId)).emit(CHAT_SOCKET_EVENTS.TYPING, {
-          conversationId: payload.conversationId,
+        ioInstance.to(conversationRoom(resolvedConversationId)).emit(CHAT_SOCKET_EVENTS.TYPING, {
+          conversationId: resolvedConversationId,
           isTyping: false,
           user: buildSocketUser(currentUser),
         });
@@ -547,3 +570,6 @@ export const initializeChatSocket = (httpServer) => {
 };
 
 export const getChatSocket = () => ioInstance;
+
+export const getOnlineSocketCount = (userId) =>
+  onlineUsers.get(String(userId))?.size || 0;

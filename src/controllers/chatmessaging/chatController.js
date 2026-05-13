@@ -13,12 +13,14 @@ import {
   muteConversationForSelf,
   openConversation,
   pinConversationForSelf,
+  sendChatPushNotifications,
   sendMessage,
   startConversation,
 } from "../../services/chatmessaging/chatService.js";
 import {uploadChatImages} from "../../services/chatmessaging/chatMediaService.js";
-import { getChatSocket } from "../../socket/chatmessaging/chatSocket.js";
+import { getChatSocket, getOnlineSocketCount } from "../../socket/chatmessaging/chatSocket.js";
 import { CHAT_SOCKET_EVENTS } from "../../socket/chatmessaging/socketEvents.js";
+import Post from "../../models/postModel.js";
 
 const handleChatError = (res, error) => {
   const message = error.message || "Chat operation failed.";
@@ -172,6 +174,58 @@ export const sendMessageController = async (req, res) => {
       req.params.conversationId,
       req.body,
     );
+    const conversation = await getConversationSummaryForUser(
+      req.currentUser,
+      result.message.conversationId,
+    );
+    const participantIds = conversation.participants.map((participant) => participant.id);
+    const recipientIds = participantIds.filter(
+      (participantId) => participantId !== req.currentUser._id.toString(),
+    );
+    const io = getChatSocket();
+
+    if (io) {
+      const emittedAt = new Date().toISOString();
+
+      await Promise.all(
+        recipientIds.map(async (recipientId) => {
+          const recipientSummary = await getConversationSummaryForUser(
+            { _id: recipientId },
+            result.message.conversationId,
+          );
+
+          io.to(userRoom(recipientId)).emit(CHAT_SOCKET_EVENTS.MESSAGE_NEW, {
+            conversationId: result.message.conversationId,
+            conversation: recipientSummary,
+            session: result.session,
+            message: result.message,
+            meta: {
+              clientMessageId: null,
+              sourceSocketId: null,
+              emittedAt,
+            },
+          });
+        }),
+      );
+
+      await emitConversationUpdate(conversation.id, participantIds);
+    }
+
+    const offlineRecipientIds = recipientIds.filter(
+      (recipientId) => getOnlineSocketCount(recipientId) === 0,
+    );
+
+    if (offlineRecipientIds.length > 0) {
+      await sendChatPushNotifications(
+        {
+          _id: result.message.conversationId,
+          participants: participantIds,
+        },
+        req.currentUser,
+        result.message,
+        { recipientIds: offlineRecipientIds },
+      );
+    }
 
     return res.status(201).json({
       success: true,
@@ -375,6 +429,22 @@ export const deleteConversationController = async (req, res) => {
 export const pinConversationController = async (req, res) => {
   try {
     const result = await pinConversationForSelf(req.currentUser, req.params.conversationId);
+    const io = getChatSocket();
+
+    if (io) {
+      const summary = await getConversationSummaryForUser(
+        req.currentUser,
+        req.params.conversationId,
+      );
+      io.to(userRoom(req.currentUser._id.toString())).emit(
+        CHAT_SOCKET_EVENTS.CONVERSATION_UPDATE,
+        {
+          conversationId: req.params.conversationId,
+          conversation: summary,
+        },
+      );
+    }
+
     return res.status(200).json({
       success: true,
       message: "Conversation pin toggled.",
@@ -392,10 +462,146 @@ export const muteConversationController = async (req, res) => {
       req.params.conversationId,
       req.body.type,
     );
+    const io = getChatSocket();
+
+    if (io) {
+      const summary = await getConversationSummaryForUser(
+        req.currentUser,
+        req.params.conversationId,
+      );
+      io.to(userRoom(req.currentUser._id.toString())).emit(
+        CHAT_SOCKET_EVENTS.CONVERSATION_UPDATE,
+        {
+          conversationId: req.params.conversationId,
+          conversation: summary,
+        },
+      );
+    }
+
     return res.status(200).json({
       success: true,
       message: "Conversation mute toggled.",
       data: result,
+    });
+  } catch (error) {
+    return handleChatError(res, error);
+  }
+};
+
+export const shareContentToChatsController = async (req, res) => {
+  try {
+    const { postId, contentType, recipientUserIds } = req.body;
+
+    if (
+      !postId ||
+      !Array.isArray(recipientUserIds) ||
+      recipientUserIds.length === 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "postId and recipientUserIds are required.",
+      });
+    }
+
+    const post = await Post.findById(postId).populate(
+      "author",
+      "displayName photoURL",
+    );
+
+    if (!post || post.isActive === false) {
+      return res.status(404).json({
+        success: false,
+        message: "Content not found.",
+      });
+    }
+
+    const resolvedContentType = contentType === "reel" ? "reel" : "post";
+    const sharedContent = {
+      contentType: resolvedContentType,
+      postId: post._id.toString(),
+      thumbnailUrl: post.media?.thumbnailUrl || "",
+      mediaUrl: post.media?.secureUrl || post.mediaUrl || "",
+      caption: (post.caption || "").slice(0, 200),
+      authorName: post.author?.displayName || "",
+      authorAvatar: post.author?.photoURL || "",
+      authorId: post.author?._id?.toString() || "",
+    };
+
+    const io = getChatSocket();
+    const results = [];
+    const capped = recipientUserIds.slice(0, 20);
+
+    for (const recipientUserId of capped) {
+      try {
+        const conversationSummary = await startConversation(
+          req.currentUser,
+          recipientUserId,
+        );
+
+        const result = await sendMessage(
+          req.currentUser,
+          conversationSummary.id,
+          {
+            text: "",
+            type: "shared_content",
+            sharedContent,
+          },
+        );
+
+        // Emit realtime events so both sender and receiver see it instantly
+        if (io) {
+          const updatedSummary = await getConversationSummaryForUser(
+            req.currentUser,
+            conversationSummary.id,
+          );
+
+          const realtimePayload = {
+            conversationId: conversationSummary.id,
+            conversation: updatedSummary,
+            message: result.message,
+            session: result.session,
+            meta: {},
+          };
+
+          // Emit to conversation room
+          io.to(`conversation:${conversationSummary.id}`).emit(
+            CHAT_SOCKET_EVENTS.MESSAGE_NEW,
+            realtimePayload,
+          );
+
+          // Emit to each participant's user room
+          updatedSummary.participants.forEach((participant) => {
+            io.to(`user:${participant.id}`).emit(
+              CHAT_SOCKET_EVENTS.MESSAGE_NEW,
+              realtimePayload,
+            );
+          });
+        }
+
+        results.push({
+          recipientUserId,
+          conversationId: conversationSummary.id,
+          messageId: result.message.id,
+          success: true,
+        });
+      } catch (err) {
+        results.push({
+          recipientUserId,
+          success: false,
+          message: err.message,
+        });
+      }
+    }
+
+    post.sharesCount = (post.sharesCount || 0) + 1;
+    await post.save();
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        results,
+        sharesCount: post.sharesCount,
+      },
     });
   } catch (error) {
     return handleChatError(res, error);

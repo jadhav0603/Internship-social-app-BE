@@ -4,13 +4,11 @@ import UserSettings from "../models/userSettingsModel.js";
 
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
 
-const getResolvedProfileImage = (user) => normalizePhotoUrl(user?.profileImage);
-
 const getResolvedGooglePhotoUrl = (user) =>
-  normalizePhotoUrl(user?.googlePhotoURL) || normalizePhotoUrl(user?.photoURL);
+  normalizePhotoUrl(user?.googlePhotoURL);
 
 const getResolvedDisplayPhotoUrl = (user) =>
-  getResolvedProfileImage(user) || getResolvedGooglePhotoUrl(user);
+  normalizePhotoUrl(user?.photoURL) || getResolvedGooglePhotoUrl(user);
 
 const getPrimaryProvider = (firebaseUser = {}) => {
   const signInProvider = firebaseUser.firebase?.sign_in_provider;
@@ -29,7 +27,6 @@ const toUserResponse = (user) => ({
   email: user.email,
   displayName: user.displayName,
   photoURL: getResolvedDisplayPhotoUrl(user),
-  profileImage: getResolvedProfileImage(user),
   googlePhotoURL: getResolvedGooglePhotoUrl(user),
   bio: user.bio || "",
   about: user.bio || "",
@@ -70,15 +67,14 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
   const existingDisplayName = normalizeDisplayName(existingUser?.displayName);
   const firebaseDisplayName = normalizeDisplayName(getDisplayName(firebaseUser));
   const nextGooglePhotoURL = normalizePhotoUrl(firebaseUser.picture || existingUser?.googlePhotoURL || "");
-  const nextProfileImage = normalizePhotoUrl(existingUser?.profileImage || "");
+  const nextPhotoURL = normalizePhotoUrl(existingUser?.photoURL || existingUser?.profileImage || "");
   const update = {
     firebaseUid: firebaseUser.uid,
     email: firebaseUser.email || "",
     // Keep MongoDB profile edits stable across app reloads unless client sends an explicit new name.
     displayName: requestedDisplayName || existingDisplayName || firebaseDisplayName,
     googlePhotoURL: nextGooglePhotoURL,
-    profileImage: nextProfileImage,
-    photoURL: nextProfileImage || nextGooglePhotoURL,
+    photoURL: nextPhotoURL,
     provider: getPrimaryProvider(firebaseUser),
     emailVerified: getEmailVerifiedValue(firebaseUser),
     lastLoginAt: new Date(),

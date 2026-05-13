@@ -12,8 +12,26 @@ const ensureCloudinaryConfigured = () => {
 
 const getUserPostsFolder = (firebaseUid) =>
   `${env.cloudinaryUploadFolder}/${env.userPostsFolder}/${firebaseUid}`;
-const getProfilePicturesFolder = () =>
-  `${env.cloudinaryUploadFolder}/${env.profilePicturesFolder}`;
+
+const getUploadFolder = (firebaseUid, uploadType) => {
+  if (uploadType === "post_media") {
+    return getUserPostsFolder(firebaseUid);
+  }
+
+  return `${env.cloudinaryUploadFolder}/${firebaseUid}`;
+};
+
+const getProfileAssetPublicId = (uploadType) => {
+  if (uploadType === "profile_picture") {
+    return "profile_photo";
+  }
+
+  if (uploadType === "profile_cover") {
+    return "profile_cover";
+  }
+
+  return "";
+};
 
 const getPlayableVideoUrl = (cloudinary, publicId) =>
   cloudinary.url(publicId, {
@@ -31,19 +49,18 @@ export const uploadMediaFile = async ({ file, firebaseUid, uploadType = "post_me
   }
 
   const cloudinary = getCloudinary();
-  const folder =
-    uploadType === "profile_picture"
-      ? getProfilePicturesFolder()
-      : getUserPostsFolder(firebaseUid);
+  const folder = getUploadFolder(firebaseUid, uploadType);
+  const profileAssetPublicId = getProfileAssetPublicId(uploadType);
 
   const result = await new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
         folder,
         resource_type: "auto",
-        use_filename: true,
-        unique_filename: true,
-        overwrite: false,
+        public_id: profileAssetPublicId || undefined,
+        use_filename: !profileAssetPublicId,
+        unique_filename: !profileAssetPublicId,
+        overwrite: Boolean(profileAssetPublicId),
       },
       (error, uploadResult) => {
         if (error) {

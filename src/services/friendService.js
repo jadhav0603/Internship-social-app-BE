@@ -4,7 +4,10 @@ import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
 import { createAndPushNotification } from "./notificationService.js";
 import { NOTIFICATION_TYPE } from "../models/notificationModel.js";
-import { promoteFriendRequestNotificationToAccepted } from "../repositories/notificationRepository.js";
+import {
+  deleteFriendRequestNotificationsByRequestId,
+  promoteFriendRequestNotificationToAccepted,
+} from "../repositories/notificationRepository.js";
 
 class ServiceError extends Error {
   constructor(message, statusCode) {
@@ -43,6 +46,11 @@ const parsePagination = (page, limit) => {
   };
 };
 
+const parseSortOrder = (sortRaw) => {
+  const normalized = typeof sortRaw === "string" ? sortRaw.trim().toLowerCase() : "";
+  return normalized === "oldest" ? 1 : -1;
+};
+
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const toPublicUser = (user) => ({
@@ -50,7 +58,7 @@ const toPublicUser = (user) => ({
   firebaseUid: user.firebaseUid || "",
   displayName: user.displayName,
   email: user.email,
-  photoURL: user.profileImage || user.photoURL || user.googlePhotoURL || "",
+  photoURL: user.photoURL || user.googlePhotoURL || "",
 });
 
 const extractId = (value) => {
@@ -316,6 +324,33 @@ export const respondToFriendRequest = async (firebaseUid, requestIdRaw, action) 
   };
 };
 
+export const cancelOutgoingFriendRequest = async (firebaseUid, requestIdRaw) => {
+  const actor = await findActorByFirebaseUid(firebaseUid);
+  const requestId = toObjectId(requestIdRaw, "requestId");
+
+  const request = await FriendRequest.findById(requestId);
+  if (!request) {
+    throw new ServiceError("Friend request not found.", 404);
+  }
+
+  if (!request.senderId.equals(actor._id)) {
+    throw new ServiceError("Only the sender can cancel this friend request.", 403);
+  }
+
+  if (request.status !== "pending") {
+    throw new ServiceError("Only pending friend requests can be cancelled.", 409);
+  }
+
+  await FriendRequest.deleteOne({ _id: request._id });
+  await deleteFriendRequestNotificationsByRequestId({ requestId: request._id });
+
+  return {
+    statusCode: 200,
+    message: "Friend request cancelled.",
+    data: null,
+  };
+};
+
 export const getIncomingFriendRequests = async (firebaseUid, page, limit) => {
   const actor = await findActorByFirebaseUid(firebaseUid);
   const paging = parsePagination(page, limit);
@@ -372,33 +407,74 @@ export const getOutgoingFriendRequests = async (firebaseUid, page, limit) => {
   };
 };
 
-export const getFriendList = async (firebaseUid, targetUserIdRaw, page, limit) => {
+export const getFriendList = async (firebaseUid, targetUserIdRaw, page, limit, query, sort) => {
   const actor = await findActorByFirebaseUid(firebaseUid);
   const targetId = targetUserIdRaw ? toObjectId(targetUserIdRaw, "targetUserId") : actor._id;
   const paging = parsePagination(page, limit);
+  const sortOrder = parseSortOrder(sort);
+  const normalizedQuery = typeof query === "string" ? query.trim() : "";
+  const regex = normalizedQuery ? new RegExp(escapeRegex(normalizedQuery), "i") : null;
 
-  const friendIds = await getFriendIds(targetId);
-  if (friendIds.length === 0) {
-    return {
-      statusCode: 200,
-      message: "Friend list fetched successfully.",
-      data: {
-        items: [],
-        page: paging.page,
-        limit: paging.limit,
-        total: 0,
+  const pipeline = [
+    {
+      $match: {
+        $or: [{ userA: targetId }, { userB: targetId }],
       },
-    };
+    },
+    {
+      $addFields: {
+        friendId: {
+          $cond: [{ $eq: ["$userA", targetId] }, "$userB", "$userA"],
+        },
+      },
+    },
+    {
+      $lookup: {
+        from: "users",
+        localField: "friendId",
+        foreignField: "_id",
+        as: "friendUser",
+      },
+    },
+    {
+      $unwind: "$friendUser",
+    },
+  ];
+
+  if (regex) {
+    pipeline.push({
+      $match: {
+        $or: [{ "friendUser.displayName": regex }, { "friendUser.email": regex }],
+      },
+    });
   }
 
-  const [items, total] = await Promise.all([
-    User.find({ _id: { $in: friendIds } })
-      .select("displayName email photoURL createdAt")
-      .sort({ createdAt: -1 })
-      .skip(paging.skip)
-      .limit(paging.limit),
-    User.countDocuments({ _id: { $in: friendIds } }),
-  ]);
+  pipeline.push(
+    { $sort: { createdAt: sortOrder, _id: sortOrder } },
+    {
+      $facet: {
+        items: [
+          { $skip: paging.skip },
+          { $limit: paging.limit },
+          {
+            $project: {
+              _id: "$friendUser._id",
+              firebaseUid: "$friendUser.firebaseUid",
+              displayName: "$friendUser.displayName",
+              email: "$friendUser.email",
+              photoURL: "$friendUser.photoURL",
+              googlePhotoURL: "$friendUser.googlePhotoURL",
+            },
+          },
+        ],
+        metadata: [{ $count: "total" }],
+      },
+    },
+  );
+
+  const [result] = await Friendship.aggregate(pipeline);
+  const items = result?.items || [];
+  const total = result?.metadata?.[0]?.total || 0;
 
   return {
     statusCode: 200,
@@ -418,7 +494,7 @@ export const getUserDirectory = async (firebaseUid, page, limit) => {
 
   const [items, total] = await Promise.all([
     User.find({ _id: { $ne: actor._id } })
-      .select("firebaseUid displayName email photoURL profileImage googlePhotoURL lastLoginAt createdAt")
+      .select("firebaseUid displayName email photoURL googlePhotoURL lastLoginAt createdAt")
       .sort({ lastLoginAt: -1, createdAt: -1 })
       .skip(paging.skip)
       .limit(paging.limit),
@@ -583,12 +659,15 @@ export const removeFriendship = async (firebaseUid, friendUserIdRaw) => {
 
 // ─── Mutual Friends ────────────────────────────────────────────────────────────
 
-export const getMutualFriends = async (firebaseUid, targetUserIdRaw, page, limit) => {
+export const getMutualFriends = async (firebaseUid, targetUserIdRaw, page, limit, query, sort) => {
   const actor = await findActorByFirebaseUid(firebaseUid);
   const targetUserId = toObjectId(targetUserIdRaw, "targetUserId");
   const paging = parsePagination(page, limit);
+  const sortOrder = parseSortOrder(sort);
+  const normalizedQuery = typeof query === "string" ? query.trim() : "";
+  const regex = normalizedQuery ? new RegExp(escapeRegex(normalizedQuery), "i") : null;
 
-  // Get both users' friend ID sets in parallel
+  // Get both users' friend ID sets in parallel.
   const [actorFriendIds, targetFriendIds] = await Promise.all([
     getFriendIds(actor._id),
     getFriendIds(targetUserId),
@@ -605,13 +684,73 @@ export const getMutualFriends = async (firebaseUid, targetUserIdRaw, page, limit
     };
   }
 
-  const [items, total] = await Promise.all([
-    User.find({ _id: { $in: mutualIds.map((id) => new mongoose.Types.ObjectId(id)) } })
-      .select("displayName email photoURL profileImage googlePhotoURL")
-      .skip(paging.skip)
-      .limit(paging.limit),
-    mutualIds.length,
-  ]);
+  const mutualObjectIds = mutualIds.map((id) => new mongoose.Types.ObjectId(id));
+
+  const pipeline = [
+    {
+      $match: {
+        $or: [{ userA: actor._id }, { userB: actor._id }],
+      },
+    },
+    {
+      $addFields: {
+        friendId: {
+          $cond: [{ $eq: ["$userA", actor._id] }, "$userB", "$userA"],
+        },
+      },
+    },
+    {
+      $match: {
+        friendId: { $in: mutualObjectIds },
+      },
+    },
+    {
+      $lookup: {
+        from: "users",
+        localField: "friendId",
+        foreignField: "_id",
+        as: "friendUser",
+      },
+    },
+    {
+      $unwind: "$friendUser",
+    },
+  ];
+
+  if (regex) {
+    pipeline.push({
+      $match: {
+        $or: [{ "friendUser.displayName": regex }, { "friendUser.email": regex }],
+      },
+    });
+  }
+
+  pipeline.push(
+    { $sort: { createdAt: sortOrder, _id: sortOrder } },
+    {
+      $facet: {
+        items: [
+          { $skip: paging.skip },
+          { $limit: paging.limit },
+          {
+            $project: {
+              _id: "$friendUser._id",
+              firebaseUid: "$friendUser.firebaseUid",
+              displayName: "$friendUser.displayName",
+              email: "$friendUser.email",
+              photoURL: "$friendUser.photoURL",
+              googlePhotoURL: "$friendUser.googlePhotoURL",
+            },
+          },
+        ],
+        metadata: [{ $count: "total" }],
+      },
+    },
+  );
+
+  const [result] = await Friendship.aggregate(pipeline);
+  const items = result?.items || [];
+  const total = result?.metadata?.[0]?.total || 0;
 
   return {
     statusCode: 200,
