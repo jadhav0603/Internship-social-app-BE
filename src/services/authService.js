@@ -7,10 +7,8 @@ const DEFAULT_AVATAR_URL =
 
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
 
-const getResolvedProfileImage = (user) => normalizePhotoUrl(user?.profileImage);
-
 const getResolvedGooglePhotoUrl = (user) =>
-  normalizePhotoUrl(user?.googlePhotoURL) || normalizePhotoUrl(user?.photoURL);
+  normalizePhotoUrl(user?.googlePhotoURL);
 
 const getResolvedDisplayPhotoUrl = (user) =>
   getResolvedProfileImage(user) ||
@@ -35,7 +33,6 @@ const toUserResponse = (user) => ({
   email: user.email,
   displayName: user.displayName,
   photoURL: getResolvedDisplayPhotoUrl(user),
-  profileImage: getResolvedProfileImage(user),
   googlePhotoURL: getResolvedGooglePhotoUrl(user),
   bio: user.bio || "",
   about: user.bio || "",

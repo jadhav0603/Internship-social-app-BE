@@ -153,6 +153,7 @@ const participantStateSchema = new Schema(
   },
 );
 
+
 const lastMessageSchema = new Schema(
   {
     messageId: {
@@ -238,7 +239,7 @@ const embeddedMessageSchema = new Schema(
     },
     type: {
       type: String,
-      enum: ["text", "media", "image", "emoji", "system"],
+      enum: ["text", "media", "image", "emoji", "system", "shared_content"],
       default: "text",
     },
     text: {
@@ -276,6 +277,66 @@ const embeddedMessageSchema = new Schema(
       type: [messageVisibilitySchema],
       default: [],
     },
+    sharedContent: {
+      type: new Schema(
+        {
+          contentType: {
+            type: String,
+            enum: ["post", "reel"],
+            required: true,
+          },
+          postId: {
+            type: Schema.Types.ObjectId,
+            ref: "Post",
+            required: true,
+          },
+          thumbnailUrl: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          mediaUrl: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          caption: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          authorName: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          authorAvatar: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          authorId: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          postUrl: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          deepLink: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+        },
+        {
+          _id: false,
+        },
+      ),
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -294,8 +355,9 @@ const conversationSchema = new Schema(
     participants: {
       type: [
         {
-          type: Schema.Types.ObjectId,
-          ref: "User",
+          type: String,
+          trim: true,
+          lowercase: true,
           required: true,
         },
       ],
@@ -306,6 +368,7 @@ const conversationSchema = new Schema(
         message: "A conversation must have exactly two participants.",
       },
     },
+    
     participantStates: {
       type: [participantStateSchema],
       validate: {

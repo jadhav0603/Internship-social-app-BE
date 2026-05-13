@@ -39,7 +39,9 @@ export const createNotification = async ({
  */
 export const listNotificationsForUser = async ({ recipientId, skip, limit }) => {
   const docs = await Notification.find({ recipientId })
-    .sort({ createdAt: -1 })
+    // Strict reverse-chronological order across all notification types.
+    // `_id` is used as a deterministic tie-breaker when createdAt is equal.
+    .sort({ createdAt: -1, _id: -1 })
     .skip(skip)
     .limit(limit)
     .populate("actorId", "displayName email photoURL profileImage googlePhotoURL firebaseUid")
@@ -103,4 +105,19 @@ export const promoteFriendRequestNotificationToAccepted = async ({ recipientId, 
       new: true,
     },
   );
+};
+
+/**
+ * Remove friend request related notifications for a request id.
+ * Used when an outgoing pending request is cancelled by sender.
+ */
+export const deleteFriendRequestNotificationsByRequestId = async ({ requestId }) => {
+  if (!requestId) {
+    return { deletedCount: 0 };
+  }
+
+  return Notification.deleteMany({
+    requestId,
+    type: { $in: ["friend_request", "friend_accepted"] },
+  });
 };

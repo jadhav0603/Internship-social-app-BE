@@ -9,6 +9,7 @@ import {
   listUserDirectory,
   searchFriendUsers,
   unfriendUser,
+  deleteOutgoingFriendRequest,
   updateFriendRequestStatus,
 } from "../controllers/friendController.js";
 import { requireFirebaseAuth } from "../middlewares/authMiddleware.js";
@@ -19,6 +20,7 @@ friendRouter.use(requireFirebaseAuth);
 
 friendRouter.post("/requests", createFriendRequest);
 friendRouter.patch("/requests/:requestId", updateFriendRequestStatus);
+friendRouter.delete("/requests/:requestId", deleteOutgoingFriendRequest);
 friendRouter.get("/requests/incoming", listIncomingFriendRequests);
 friendRouter.get("/requests/outgoing", listOutgoingFriendRequests);
 friendRouter.get("/directory", listUserDirectory);

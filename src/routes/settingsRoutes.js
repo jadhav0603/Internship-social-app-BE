@@ -4,11 +4,15 @@ import {
   changeAuthenticatedUserPassword,
   getAuthenticatedUserBlockedAccounts,
   getAuthenticatedUserBlockSuggestions,
+  getAuthenticatedUserFavouriteAccounts,
+  getAuthenticatedUserFavouriteSuggestions,
   getAuthenticatedUserSettings,
   getAuthenticatedUserTimeManagement,
   logoutAuthenticatedUser,
+  favouriteAuthenticatedUserAccount,
   syncAuthenticatedUserTimeUsageSnapshot,
   syncAuthenticatedUserTimeUsageSession,
+  unfavouriteAuthenticatedUserAccount,
   unblockAuthenticatedUserAccount,
   updateAuthenticatedUserNotificationSettings,
   updateAuthenticatedUserPreferenceSettings,
@@ -35,6 +39,14 @@ settingsRouter.get("/blocked", getAuthenticatedUserBlockedAccounts);
 settingsRouter.get("/blocked/suggestions", getAuthenticatedUserBlockSuggestions);
 settingsRouter.post("/blocked", blockAuthenticatedUserAccount);
 settingsRouter.delete("/blocked/:blockedAccountId", unblockAuthenticatedUserAccount);
+settingsRouter.get("/favourites", getAuthenticatedUserFavouriteAccounts);
+settingsRouter.get("/favourites/suggestions", getAuthenticatedUserFavouriteSuggestions);
+settingsRouter.post("/favourites", favouriteAuthenticatedUserAccount);
+settingsRouter.delete("/favourites/:favouriteAccountId", unfavouriteAuthenticatedUserAccount);
+settingsRouter.get("/favorites", getAuthenticatedUserFavouriteAccounts);
+settingsRouter.get("/favorites/suggestions", getAuthenticatedUserFavouriteSuggestions);
+settingsRouter.post("/favorites", favouriteAuthenticatedUserAccount);
+settingsRouter.delete("/favorites/:favouriteAccountId", unfavouriteAuthenticatedUserAccount);
 settingsRouter.put("/password", changeAuthenticatedUserPassword);
 settingsRouter.post("/logout", logoutAuthenticatedUser);
 

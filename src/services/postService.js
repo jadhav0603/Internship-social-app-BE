@@ -285,7 +285,7 @@ const buildNextCursor = (posts, hasMore) => {
 
 const buildPostListingQuery = async ({ authorId, location, tag }) => {
   const query = {
-    isActive: true,
+    isActive: { $ne: false },
   };
   const normalizedAuthorId = normalizeText(authorId);
   const normalizedLocation = normalizeText(location);
@@ -466,6 +466,7 @@ const toPostResponse = (post, user) => {
     sharesCount: post.sharesCount,
     isLiked: false,
     isBookmarked: false,
+    isActive: post.isActive !== false,
     createdAt: post.createdAt.toISOString(),
     aspectRatio: hasMediaObject ? post.media.aspectRatio || 1 : 1,
     privacy: post.privacy,
@@ -569,6 +570,47 @@ export const createPost = async (firebaseUid, payload = {}) => {
   return toPostResponse(post, author);
 };
 
+export const softDeletePost = async (firebaseUid, postId) => {
+  const normalizedPostId = normalizeText(postId);
+
+  if (!mongoose.Types.ObjectId.isValid(normalizedPostId)) {
+    throw new Error("A valid post id is required.");
+  }
+
+  const author = await User.findOne({ firebaseUid }).select("_id firebaseUid");
+  const ownershipFilters = [{ firebaseUid }, { userId: firebaseUid }];
+
+  if (author?._id) {
+    ownershipFilters.push({ author: author._id });
+    ownershipFilters.push({ userId: author._id.toString() });
+  }
+
+  const post = await Post.findOneAndUpdate(
+    {
+      _id: normalizedPostId,
+      isActive: true,
+      $or: ownershipFilters,
+    },
+    {
+      $set: {
+        isActive: false,
+      },
+    },
+    {
+      new: true,
+    },
+  );
+
+  if (!post) {
+    throw new Error("Post not found or you do not have permission to delete it.");
+  }
+
+  return {
+    id: post._id.toString(),
+    isActive: false,
+  };
+};
+
 const getAuthorIdFromPost = (post) => {
   if (post?.author?._id) {
     return post.author._id.toString();
@@ -580,6 +622,29 @@ const getAuthorIdFromPost = (post) => {
   }
 
   return "";
+};
+
+const getAuthorFirebaseUidFromPost = (post) => {
+  const authorFirebaseUid = normalizeText(post?.author?.firebaseUid);
+  if (authorFirebaseUid) {
+    return authorFirebaseUid;
+  }
+
+  return normalizeText(post?.firebaseUid);
+};
+
+const isPostByFavouriteAuthor = ({
+  post,
+  favouriteUserIdSet,
+  favouriteFirebaseUidSet,
+}) => {
+  const authorId = getAuthorIdFromPost(post);
+  const authorFirebaseUid = getAuthorFirebaseUidFromPost(post);
+
+  return Boolean(
+    (authorId && favouriteUserIdSet.has(authorId)) ||
+      (authorFirebaseUid && favouriteFirebaseUidSet.has(authorFirebaseUid)),
+  );
 };
 
 const getFriendIdSet = async (viewerUserId) => {
@@ -613,18 +678,34 @@ const buildVisibilityMap = (settingsRows = []) => {
 const canViewerSeePost = ({
   post,
   viewerUserId,
+  viewerFirebaseUid,
   friendIdSet,
   blockedUserIdSet,
+  blockedFirebaseUidSet,
   blockedByUserIdSet,
+  blockedByFirebaseUidSet,
   visibilityByUserId,
 }) => {
   const authorId = getAuthorIdFromPost(post);
-  const isOwner = Boolean(viewerUserId && authorId && viewerUserId === authorId);
+  const authorFirebaseUid = getAuthorFirebaseUidFromPost(post);
+  const isOwner = Boolean(
+    (viewerUserId && authorId && viewerUserId === authorId) ||
+      (viewerFirebaseUid && authorFirebaseUid && viewerFirebaseUid === authorFirebaseUid),
+  );
   if (isOwner) {
     return true;
   }
 
-  if (authorId && (blockedUserIdSet.has(authorId) || blockedByUserIdSet.has(authorId))) {
+  const isBlockedById = Boolean(
+    authorId && (blockedUserIdSet.has(authorId) || blockedByUserIdSet.has(authorId)),
+  );
+  const isBlockedByFirebaseUid = Boolean(
+    authorFirebaseUid &&
+      (blockedFirebaseUidSet.has(authorFirebaseUid) ||
+        blockedByFirebaseUidSet.has(authorFirebaseUid)),
+  );
+
+  if (isBlockedById || isBlockedByFirebaseUid) {
     return false;
   }
 
@@ -650,9 +731,14 @@ const getViewerContext = async (viewerFirebaseUid) => {
   if (!viewerFirebaseUid) {
     return {
       viewerUserId: "",
+      viewerFirebaseUid: "",
       friendIdSet: new Set(),
       blockedUserIdSet: new Set(),
+      blockedFirebaseUidSet: new Set(),
       blockedByUserIdSet: new Set(),
+      blockedByFirebaseUidSet: new Set(),
+      favouriteUserIdSet: new Set(),
+      favouriteFirebaseUidSet: new Set(),
     };
   }
 
@@ -660,15 +746,20 @@ const getViewerContext = async (viewerFirebaseUid) => {
   if (!viewer?._id) {
     return {
       viewerUserId: "",
+      viewerFirebaseUid: "",
       friendIdSet: new Set(),
       blockedUserIdSet: new Set(),
+      blockedFirebaseUidSet: new Set(),
       blockedByUserIdSet: new Set(),
+      blockedByFirebaseUidSet: new Set(),
+      favouriteUserIdSet: new Set(),
+      favouriteFirebaseUidSet: new Set(),
     };
   }
 
   const [friendIdSet, viewerSettings, blockedBySettingsRows] = await Promise.all([
     getFriendIdSet(viewer._id),
-    UserSettings.findOne({ userId: viewer._id }).select("blockedAccounts"),
+    UserSettings.findOne({ userId: viewer._id }).select("blockedAccounts favouriteAccounts"),
     UserSettings.find({
       $or: [{ "blockedAccounts.userId": viewer._id }, { "blockedAccounts.firebaseUid": viewer.firebaseUid }],
     }).select("userId"),
@@ -679,18 +770,47 @@ const getViewerContext = async (viewerFirebaseUid) => {
       .map((entry) => entry?.userId?.toString())
       .filter(Boolean),
   );
+  const blockedFirebaseUidSet = new Set(
+    (viewerSettings?.blockedAccounts || [])
+      .map((entry) => normalizeText(entry?.firebaseUid))
+      .filter(Boolean),
+  );
 
   const blockedByUserIdSet = new Set(
     blockedBySettingsRows
       .map((entry) => entry?.userId?.toString())
       .filter((entry) => entry && entry !== viewer._id.toString()),
   );
+  const blockingUserIds = Array.from(blockedByUserIdSet);
+  const blockingUsers = blockingUserIds.length
+    ? await User.find({ _id: { $in: blockingUserIds } }).select("firebaseUid")
+    : [];
+  const blockedByFirebaseUidSet = new Set(
+    blockingUsers
+      .map((entry) => normalizeText(entry?.firebaseUid))
+      .filter(Boolean),
+  );
+  const favouriteUserIdSet = new Set(
+    (viewerSettings?.favouriteAccounts || [])
+      .map((entry) => entry?.userId?.toString())
+      .filter(Boolean),
+  );
+  const favouriteFirebaseUidSet = new Set(
+    (viewerSettings?.favouriteAccounts || [])
+      .map((entry) => normalizeText(entry?.firebaseUid))
+      .filter(Boolean),
+  );
 
   return {
     viewerUserId: viewer._id.toString(),
+    viewerFirebaseUid: normalizeText(viewer.firebaseUid),
     friendIdSet,
     blockedUserIdSet,
+    blockedFirebaseUidSet,
     blockedByUserIdSet,
+    blockedByFirebaseUidSet,
+    favouriteUserIdSet,
+    favouriteFirebaseUidSet,
   };
 };
 
@@ -706,9 +826,9 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", fire
   const collectedPosts = [];
   let exhausted = false;
 
-  while (collectedPosts.length < safeLimit && scanRounds < maxScanRounds) {
+  while (collectedPosts.length <= safeLimit && scanRounds < maxScanRounds) {
     const query = {
-      isActive: true,
+      isActive: { $ne: false },
       ...(buildCursorQuery(scanCursor) || {}),
     };
 
@@ -735,21 +855,47 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", fire
       : [];
     const visibilityByUserId = buildVisibilityMap(settingsRows);
 
-    batch.forEach((post) => {
-      if (collectedPosts.length >= safeLimit) {
-        return;
+    const visibleBatch = batch.filter((post) =>
+      canViewerSeePost({
+        post,
+        viewerUserId: viewerContext.viewerUserId,
+        viewerFirebaseUid: viewerContext.viewerFirebaseUid,
+        friendIdSet: viewerContext.friendIdSet,
+        blockedUserIdSet: viewerContext.blockedUserIdSet,
+        blockedFirebaseUidSet: viewerContext.blockedFirebaseUidSet,
+        blockedByUserIdSet: viewerContext.blockedByUserIdSet,
+        blockedByFirebaseUidSet: viewerContext.blockedByFirebaseUidSet,
+        visibilityByUserId,
+      }),
+    );
+
+    visibleBatch.sort((left, right) => {
+      const leftFavourite = isPostByFavouriteAuthor({
+        post: left,
+        favouriteUserIdSet: viewerContext.favouriteUserIdSet,
+        favouriteFirebaseUidSet: viewerContext.favouriteFirebaseUidSet,
+      });
+      const rightFavourite = isPostByFavouriteAuthor({
+        post: right,
+        favouriteUserIdSet: viewerContext.favouriteUserIdSet,
+        favouriteFirebaseUidSet: viewerContext.favouriteFirebaseUidSet,
+      });
+
+      if (leftFavourite !== rightFavourite) {
+        return leftFavourite ? -1 : 1;
       }
 
-      if (
-        canViewerSeePost({
-          post,
-          viewerUserId: viewerContext.viewerUserId,
-          friendIdSet: viewerContext.friendIdSet,
-          blockedUserIdSet: viewerContext.blockedUserIdSet,
-          blockedByUserIdSet: viewerContext.blockedByUserIdSet,
-          visibilityByUserId,
-        })
-      ) {
+      const leftTime = new Date(left.createdAt).getTime();
+      const rightTime = new Date(right.createdAt).getTime();
+      if (leftTime !== rightTime) {
+        return rightTime - leftTime;
+      }
+
+      return String(right._id).localeCompare(String(left._id));
+    });
+
+    visibleBatch.forEach((post) => {
+      if (collectedPosts.length <= safeLimit) {
         collectedPosts.push(post);
       }
     });
@@ -764,10 +910,11 @@ export const getFeed = async ({ cursor, limit = 10, viewerFirebaseUid = "", fire
     }
   }
 
-  const results = collectedPosts.slice(0, safeLimit);
-  const nextCursor = exhausted || results.length === 0
-    ? null
-    : `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`;
+  const hasExtra = collectedPosts.length > safeLimit;
+  const results = hasExtra ? collectedPosts.slice(0, safeLimit) : collectedPosts;
+  const nextCursor = hasExtra
+    ? `${results[results.length - 1].createdAt.toISOString()}_${results[results.length - 1]._id}`
+    : null;
   let bookmarkedPostIds = new Set();
   let likedPostIds = new Set();
   if (viewerFirebaseUid) {
@@ -828,6 +975,7 @@ export const getPostsCollection = async ({
   location = "",
   postId = "",
   tag = "",
+  viewerFirebaseUid = "",
 } = {}) => {
   const resolvedLimit = Math.min(parsePositiveInteger(limit, DEFAULT_RESULTS_LIMIT), MAX_RESULTS_LIMIT);
   const query = await buildPostListingQuery({
@@ -841,9 +989,31 @@ export const getPostsCollection = async ({
     postId,
     query,
   });
+  let bookmarkedPostIds = new Set();
+  let likedPostIds = new Set();
+
+  if (viewerFirebaseUid) {
+    const user = await User.findOne({ firebaseUid: viewerFirebaseUid });
+
+    if (user) {
+      const postIds = result.posts.map(post => post._id);
+      const [bookmarks, likes] = await Promise.all([
+        Bookmark.find({ userId: user._id, postId: { $in: postIds } }).select("postId"),
+        Like.find({ userId: user._id, targetType: "post", targetId: { $in: postIds } }).select("targetId"),
+      ]);
+
+      bookmarkedPostIds = new Set(bookmarks.map(bookmark => bookmark.postId.toString()));
+      likedPostIds = new Set(likes.map(like => like.targetId.toString()));
+    }
+  }
 
   return {
-    posts: result.posts.map((post) => toPostResponse(post, post.author)),
+    posts: result.posts.map((post) => {
+      const response = toPostResponse(post, post.author);
+      response.isBookmarked = bookmarkedPostIds.has(response.id);
+      response.isLiked = likedPostIds.has(response.id);
+      return response;
+    }),
     nextCursor: result.nextCursor,
   };
 };

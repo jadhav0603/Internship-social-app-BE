@@ -2,6 +2,7 @@ import { ensureDatabaseConnection } from "../config/database.js";
 import Post from "../models/postModel.js";
 import TrendingSearch from "../models/trendingSearchModel.js";
 import User from "../models/userModel.js";
+import UserSettings from "../models/userSettingsModel.js";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
@@ -10,6 +11,7 @@ const DEFAULT_TRENDING_LIMIT = 10;
 const MAX_TRENDING_LIMIT = 20;
 const MIN_QUERY_LENGTH = 2;
 const MAX_KEYWORD_LENGTH = 100;
+const USER_SETTINGS_COLLECTION = UserSettings.collection.name;
 
 class SearchServiceError extends Error {
   constructor(message, statusCode = 400) {
@@ -137,17 +139,38 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
 
   return [
     {
+      $lookup: {
+        from: USER_SETTINGS_COLLECTION,
+        localField: "_id",
+        foreignField: "userId",
+        as: "_settings",
+      },
+    },
+    {
       $addFields: {
         _displayNameValue: { $ifNull: ["$displayName", ""] },
         _bioValue: { $ifNull: ["$bio", ""] },
         _emailValue: { $ifNull: ["$email", ""] },
+        _usernameValue: {
+          $ifNull: [
+            {
+              $let: {
+                vars: {
+                  settings: { $arrayElemAt: ["$_settings", 0] },
+                },
+                in: "$$settings.profile.username",
+              },
+            },
+            "",
+          ],
+        },
       },
     },
     {
       $match: {
         firebaseUid: { $exists: true, $ne: "" },
         ...buildFieldTokenMatch(
-          ["displayName", "bio", "email"],
+          ["displayName", "bio", "email", "_usernameValue"],
           patterns.tokenRegexes,
         ),
       },
@@ -159,6 +182,9 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
             createRegexScoreExpression("_displayNameValue", patterns.combinedExactRegex, 120),
             createRegexScoreExpression("_displayNameValue", patterns.combinedPrefixRegex, 90),
             createRegexScoreExpression("_displayNameValue", patterns.combinedContainsRegex, 70),
+            createRegexScoreExpression("_usernameValue", patterns.combinedExactRegex, 115),
+            createRegexScoreExpression("_usernameValue", patterns.combinedPrefixRegex, 95),
+            createRegexScoreExpression("_usernameValue", patterns.combinedContainsRegex, 75),
             createRegexScoreExpression("_bioValue", patterns.combinedContainsRegex, 40),
             createRegexScoreExpression("_emailValue", patterns.combinedContainsRegex, 35),
           ],
@@ -179,9 +205,10 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
         firebaseUid: 1,
         displayName: 1,
         bio: 1,
-        photoURL: 1,
         profileImage: 1,
+        photoURL: 1,
         googlePhotoURL: 1,
+        username: "$_usernameValue",
       },
     },
   ];
@@ -344,14 +371,23 @@ const buildTagSearchPipeline = ({ keyword, limit }) => {
   ];
 };
 
-const mapUserSearchResult = (user) => ({
-  _id: user._id.toString(),
-  id: user._id.toString(),
-  firebaseUid: user.firebaseUid || "",
-  displayName: user.displayName || "",
-  bio: user.bio || "",
-  photoURL: user.profileImage || user.photoURL || user.googlePhotoURL || "",
-});
+const mapUserSearchResult = (user, authFirebaseUid = "") => {
+  const normalizedAuthUid = String(authFirebaseUid || "").trim();
+  const normalizedFirebaseUid = String(user.firebaseUid || "").trim();
+  const isOwnProfile = Boolean(normalizedAuthUid) && normalizedFirebaseUid === normalizedAuthUid;
+
+  return {
+    _id: user._id.toString(),
+    id: user._id.toString(),
+    firebaseUid: user.firebaseUid || "",
+    username: user.username || "",
+    displayName: user.displayName || "",
+    bio: user.bio || "",
+    photoURL: user.profileImage || user.photoURL || user.googlePhotoURL || "",
+    isOwnProfile,
+    isCurrentUser: isOwnProfile,
+  };
+};
 
 const mapPostSearchResult = (post) => ({
   _id: post._id.toString(),
@@ -410,12 +446,12 @@ const buildPlaceResults = (posts) => {
   return Array.from(placesMap.values()).map(({ postsCount, ...place }) => place);
 };
 
-const runUserSearch = async (keyword, page, limit) => {
+const runUserSearch = async (keyword, page, limit, authFirebaseUid = "") => {
   const records = await User.aggregate(buildUserSearchPipeline({ keyword, page, limit }));
   const hasMore = records.length > limit;
 
   return {
-    items: records.slice(0, limit).map(mapUserSearchResult),
+    items: records.slice(0, limit).map((user) => mapUserSearchResult(user, authFirebaseUid)),
     hasMore,
   };
 };
@@ -469,10 +505,9 @@ const trackConfirmedSearch = async (keyword) => {
 export const searchContent = async (params = {}, authFirebaseUid = "") => {
   await ensureDatabaseConnection();
   const { keyword, page, limit, persistRecent } = resolveSearchOptions(params);
-  void authFirebaseUid;
 
   const [usersResult, postsResult, tagsResult] = await Promise.all([
-    runUserSearch(keyword, page, limit),
+    runUserSearch(keyword, page, limit, authFirebaseUid),
     runPostSearch(keyword, page, limit),
     runTagSearch(keyword, limit),
   ]);
