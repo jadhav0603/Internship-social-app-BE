@@ -2,13 +2,19 @@ import { ensureDatabaseConnection, isDatabaseReady } from "../config/database.js
 import User from "../models/userModel.js";
 import UserSettings from "../models/userSettingsModel.js";
 
+const DEFAULT_AVATAR_URL =
+  "https://res.cloudinary.com/dkrmoi6r8/image/upload/v1778671126/image-Photoroom_cw8izx.png";
+
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
 
 const getResolvedGooglePhotoUrl = (user) =>
   normalizePhotoUrl(user?.googlePhotoURL);
 
 const getResolvedDisplayPhotoUrl = (user) =>
-  normalizePhotoUrl(user?.photoURL) || getResolvedGooglePhotoUrl(user);
+  getResolvedProfileImage(user) ||
+  normalizePhotoUrl(user?.googlePhotoURL) ||
+  normalizePhotoUrl(user?.photoURL) ||
+  DEFAULT_AVATAR_URL;
 
 const getPrimaryProvider = (firebaseUser = {}) => {
   const signInProvider = firebaseUser.firebase?.sign_in_provider;
@@ -67,13 +73,19 @@ export const syncFirebaseUser = async (firebaseUser, options = {}) => {
   const existingDisplayName = normalizeDisplayName(existingUser?.displayName);
   const firebaseDisplayName = normalizeDisplayName(getDisplayName(firebaseUser));
   const nextGooglePhotoURL = normalizePhotoUrl(firebaseUser.picture || existingUser?.googlePhotoURL || "");
-  const nextPhotoURL = normalizePhotoUrl(existingUser?.photoURL || existingUser?.profileImage || "");
+  const nextProfileImage = normalizePhotoUrl(existingUser?.profileImage || "");
+  const nextPhotoURL =
+    nextProfileImage ||
+    nextGooglePhotoURL ||
+    normalizePhotoUrl(existingUser?.photoURL) ||
+    DEFAULT_AVATAR_URL;
   const update = {
     firebaseUid: firebaseUser.uid,
     email: firebaseUser.email || "",
     // Keep MongoDB profile edits stable across app reloads unless client sends an explicit new name.
     displayName: requestedDisplayName || existingDisplayName || firebaseDisplayName,
     googlePhotoURL: nextGooglePhotoURL,
+    profileImage: nextProfileImage,
     photoURL: nextPhotoURL,
     provider: getPrimaryProvider(firebaseUser),
     emailVerified: getEmailVerifiedValue(firebaseUser),

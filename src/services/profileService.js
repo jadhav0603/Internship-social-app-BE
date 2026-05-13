@@ -6,6 +6,8 @@ import UserSettings from "../models/userSettingsModel.js";
 import { updateFirebaseUserDisplayName } from "../config/firebaseAdmin.js";
 
 const ABOUT_MAX_LENGTH = 160;
+const DEFAULT_AVATAR_URL =
+  "https://res.cloudinary.com/dkrmoi6r8/image/upload/v1778671126/image-Photoroom_cw8izx.png";
 
 const normalizeDisplayName = (displayName) =>
   typeof displayName === "string" ? displayName.trim() : "";
@@ -20,7 +22,10 @@ const getResolvedGooglePhotoUrl = (user) =>
   normalizePhotoUrl(user?.googlePhotoURL);
 
 const getResolvedDisplayPhotoUrl = (user) =>
-  normalizePhotoUrl(user?.photoURL) || getResolvedGooglePhotoUrl(user);
+  getResolvedProfileImage(user) ||
+  normalizePhotoUrl(user?.googlePhotoURL) ||
+  normalizePhotoUrl(user?.photoURL) ||
+  DEFAULT_AVATAR_URL;
 
 const getProfilePostsFilter = (user) => {
   const mongoUserId = user?._id ? user._id.toString() : "";
@@ -206,8 +211,8 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
     nextUpdates.photoURL = normalizePhotoUrl(updates.photoURL);
   }
 
-  if (Object.prototype.hasOwnProperty.call(updates, "coverImg")) {
-    nextUpdates.coverImg = normalizePhotoUrl(updates.coverImg);
+    nextUpdates.profileImage = nextProfileImage;
+    nextUpdates.photoURL = nextProfileImage || nextGooglePhotoURL || DEFAULT_AVATAR_URL;
   }
 
   if (hasDisplayNameChange) {
