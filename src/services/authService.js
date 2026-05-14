@@ -6,6 +6,8 @@ const DEFAULT_AVATAR_URL =
   "https://res.cloudinary.com/dkrmoi6r8/image/upload/v1778671126/image-Photoroom_cw8izx.png";
 
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
+const normalizeCoverTheme = (coverTheme) =>
+  typeof coverTheme === "string" ? coverTheme.trim() : "";
 
 const getResolvedProfileImage = (user) =>
   normalizePhotoUrl(user?.profileImage);
@@ -36,6 +38,8 @@ const toUserResponse = (user) => ({
   email: user.email,
   displayName: user.displayName,
   photoURL: getResolvedDisplayPhotoUrl(user),
+  coverImg: normalizePhotoUrl(user.coverImg),
+  coverTheme: normalizeCoverTheme(user.coverTheme),
   googlePhotoURL: getResolvedGooglePhotoUrl(user),
   bio: user.bio || "",
   about: user.bio || "",
