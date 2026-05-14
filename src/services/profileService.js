@@ -48,8 +48,15 @@ const getProfilePostsFilter = (user) => {
 
   return {
     isActive: true,
-    mediaType: { $in: ["image", "video"] },
-    $or: filters,
+    $and: [
+      {
+        $or: [
+          { postType: { $in: ["image", "video"] } },
+          { mediaType: { $in: ["image", "video"] } },
+        ],
+      },
+      { $or: filters },
+    ],
   };
 };
 
@@ -76,9 +83,13 @@ const getExistingFriendIds = async (userId) => {
 
   const existingUsers = await User.find({
     _id: { $in: candidateIds.map((id) => new mongoose.Types.ObjectId(id)) },
-  }).select("_id");
+  }).select("_id displayName photoURL googlePhotoURL profileImage");
 
-  return existingUsers.map((user) => user._id.toString());
+  return existingUsers.map((u) => ({
+    id: u._id.toString(),
+    displayName: u.displayName || "User",
+    photoURL: u.profileImage || u.googlePhotoURL || u.photoURL || DEFAULT_AVATAR_URL,
+  }));
 };
 
 const toProfilePost = (post) => {
