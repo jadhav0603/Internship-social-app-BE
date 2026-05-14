@@ -6,6 +6,16 @@ import UserSettings from "../models/userSettingsModel.js";
 import { updateFirebaseUserDisplayName } from "../config/firebaseAdmin.js";
 
 const ABOUT_MAX_LENGTH = 160;
+const COVER_THEME_IDS = new Set([
+  "indigoPulse",
+  "violetDepth",
+  "pinkOrbit",
+  "cyanCurrent",
+  "sunsetFlare",
+  "emeraldFlow",
+  "graphiteGlow",
+  "neonMuse",
+]);
 const DEFAULT_AVATAR_URL =
   "https://res.cloudinary.com/dkrmoi6r8/image/upload/v1778671126/image-Photoroom_cw8izx.png";
 
@@ -15,8 +25,11 @@ const normalizeDisplayName = (displayName) =>
 const normalizeBio = (bio) => (typeof bio === "string" ? bio.trim() : "");
 
 const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL.trim() : "");
+const normalizeCoverTheme = (coverTheme) =>
+  typeof coverTheme === "string" ? coverTheme.trim() : "";
 
 const getResolvedCoverImage = (user) => normalizePhotoUrl(user?.coverImg);
+const getResolvedCoverTheme = (user) => normalizeCoverTheme(user?.coverTheme);
 
 const getResolvedProfileImage = (user) =>
   normalizePhotoUrl(user?.profileImage);
@@ -112,6 +125,7 @@ const getProfilePayload = async (user) => {
     displayName: user.displayName,
     photoURL: getResolvedDisplayPhotoUrl(user),
     coverImg: getResolvedCoverImage(user),
+    coverTheme: getResolvedCoverTheme(user),
     googlePhotoURL: getResolvedGooglePhotoUrl(user),
     bio: user.bio || "",
     fcmToken: user.fcmToken,
@@ -216,6 +230,24 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
 
   if (Object.prototype.hasOwnProperty.call(updates, "coverImg")) {
     nextUpdates.coverImg = normalizePhotoUrl(updates.coverImg);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(updates, "coverTheme")) {
+    const nextCoverTheme = normalizeCoverTheme(updates.coverTheme);
+
+    if (nextCoverTheme && !COVER_THEME_IDS.has(nextCoverTheme)) {
+      throw new Error("Invalid cover theme selected.");
+    }
+
+    nextUpdates.coverTheme = nextCoverTheme;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(nextUpdates, "coverImg") && nextUpdates.coverImg) {
+    nextUpdates.coverTheme = "";
+  }
+
+  if (Object.prototype.hasOwnProperty.call(nextUpdates, "coverTheme") && nextUpdates.coverTheme) {
+    nextUpdates.coverImg = "";
   }
 
   const nextGooglePhotoURL = getResolvedGooglePhotoUrl(currentUser);
