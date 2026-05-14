@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { ensureDatabaseConnection } from "../config/database.js";
 import Post from "../models/postModel.js";
 import TrendingSearch from "../models/trendingSearchModel.js";
@@ -22,6 +23,7 @@ class SearchServiceError extends Error {
 }
 
 const normalizeKeyword = (value = "") => String(value ?? "").trim().replace(/\s+/g, " ");
+const normalizeText = (value = "") => String(value ?? "").trim();
 
 const toKeywordKey = (value = "") => normalizeKeyword(value).toLowerCase();
 
@@ -33,6 +35,101 @@ const parsePositiveInteger = (value, fallback) => {
   }
 
   return parsedValue;
+};
+
+const createEmptySearchBlockContext = () => ({
+  blockedUserObjectIds: [],
+  blockedFirebaseUids: [],
+  blockedByUserObjectIds: [],
+  blockedByFirebaseUids: [],
+});
+
+const toObjectIdList = (values = []) => {
+  const uniqueIds = new Set();
+
+  (Array.isArray(values) ? values : []).forEach((value) => {
+    const normalizedValue = normalizeText(value);
+    if (normalizedValue && mongoose.Types.ObjectId.isValid(normalizedValue)) {
+      uniqueIds.add(normalizedValue);
+    }
+  });
+
+  return Array.from(uniqueIds).map((value) => new mongoose.Types.ObjectId(value));
+};
+
+const mergeObjectIdLists = (...lists) =>
+  toObjectIdList(
+    lists
+      .flat()
+      .map((value) => normalizeText(value?.toString?.() || value))
+      .filter(Boolean),
+  );
+
+const mergeStringLists = (...lists) =>
+  Array.from(
+    new Set(
+      lists
+        .flat()
+        .map((value) => normalizeText(value))
+        .filter(Boolean),
+    ),
+  );
+
+const resolveSearchBlockContext = async (authFirebaseUid = "") => {
+  const normalizedViewerUid = normalizeText(authFirebaseUid);
+
+  if (!normalizedViewerUid) {
+    return createEmptySearchBlockContext();
+  }
+
+  const viewer = await User.findOne({ firebaseUid: normalizedViewerUid })
+    .select("_id firebaseUid")
+    .lean();
+  if (!viewer?._id) {
+    return createEmptySearchBlockContext();
+  }
+
+  const [viewerSettings, blockedBySettingsRows] = await Promise.all([
+    UserSettings.findOne({ userId: viewer._id }).select("blockedAccounts").lean(),
+    UserSettings.find({
+      $or: [{ "blockedAccounts.userId": viewer._id }, { "blockedAccounts.firebaseUid": viewer.firebaseUid }],
+    })
+      .select("userId")
+      .lean(),
+  ]);
+
+  const blockedUserIdSet = new Set(
+    (viewerSettings?.blockedAccounts || [])
+      .map((entry) => entry?.userId?.toString())
+      .filter(Boolean),
+  );
+  const blockedFirebaseUidSet = new Set(
+    (viewerSettings?.blockedAccounts || [])
+      .map((entry) => normalizeText(entry?.firebaseUid))
+      .filter(Boolean),
+  );
+
+  const blockedByUserIdSet = new Set(
+    blockedBySettingsRows
+      .map((entry) => entry?.userId?.toString())
+      .filter((entry) => entry && entry !== viewer._id.toString()),
+  );
+  const blockingUserIds = Array.from(blockedByUserIdSet);
+  const blockingUsers = blockingUserIds.length
+    ? await User.find({ _id: { $in: blockingUserIds } }).select("firebaseUid").lean()
+    : [];
+  const blockedByFirebaseUidSet = new Set(
+    blockingUsers
+      .map((entry) => normalizeText(entry?.firebaseUid))
+      .filter(Boolean),
+  );
+
+  return {
+    blockedUserObjectIds: toObjectIdList(Array.from(blockedUserIdSet)),
+    blockedFirebaseUids: Array.from(blockedFirebaseUidSet),
+    blockedByUserObjectIds: toObjectIdList(Array.from(blockedByUserIdSet)),
+    blockedByFirebaseUids: Array.from(blockedByFirebaseUidSet),
+  };
 };
 
 const escapeRegex = (value = "") => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -50,27 +147,6 @@ const buildPagination = (page, limit, hasMore) => ({
   limit,
   hasMore,
 });
-
-const getSearchCacheKey = ({ keyword, page, limit }) =>
-  `${keyword.toLowerCase()}::${page}::${limit}`;
-
-const getCachedValue = (cache, key) => {
-  const cached = cache.get(key);
-
-  if (!cached || cached.expiresAt <= Date.now()) {
-    cache.delete(key);
-    return null;
-  }
-
-  return cached.value;
-};
-
-const setCachedValue = (cache, key, value, ttlMs) => {
-  cache.set(key, {
-    expiresAt: Date.now() + ttlMs,
-    value,
-  });
-};
 
 const validateKeyword = (keyword) => {
   if (!keyword) {
@@ -154,9 +230,17 @@ const buildFieldTokenMatch = (fields, tokenRegexes) => {
   };
 };
 
-const buildUserSearchPipeline = ({ keyword, page, limit }) => {
+const buildUserSearchPipeline = ({
+  keyword,
+  page,
+  limit,
+  excludedFirebaseUids = [],
+  excludedUserObjectIds = [],
+}) => {
   const skip = (page - 1) * limit;
   const patterns = buildTokenPatterns(keyword);
+  const hasExcludedUsers = excludedUserObjectIds.length > 0;
+  const hasExcludedFirebaseUids = excludedFirebaseUids.length > 0;
 
   return [
     {
@@ -189,7 +273,12 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
     },
     {
       $match: {
-        firebaseUid: { $exists: true, $ne: "" },
+        ...(hasExcludedUsers ? { _id: { $nin: excludedUserObjectIds } } : {}),
+        firebaseUid: {
+          $exists: true,
+          $ne: "",
+          ...(hasExcludedFirebaseUids ? { $nin: excludedFirebaseUids } : {}),
+        },
         ...buildFieldTokenMatch(
           ["displayName", "bio", "email", "_usernameValue"],
           patterns.tokenRegexes,
@@ -235,9 +324,17 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
   ];
 };
 
-const buildPostSearchPipeline = ({ keyword, page, limit }) => {
+const buildPostSearchPipeline = ({
+  keyword,
+  page,
+  limit,
+  excludedAuthorObjectIds = [],
+  excludedAuthorFirebaseUids = [],
+}) => {
   const skip = (page - 1) * limit;
   const patterns = buildTokenPatterns(keyword);
+  const hasExcludedAuthorIds = excludedAuthorObjectIds.length > 0;
+  const hasExcludedAuthorFirebaseUids = excludedAuthorFirebaseUids.length > 0;
 
   return [
     {
@@ -260,6 +357,10 @@ const buildPostSearchPipeline = ({ keyword, page, limit }) => {
     {
       $match: {
         isActive: true,
+        ...(hasExcludedAuthorIds ? { author: { $nin: excludedAuthorObjectIds } } : {}),
+        ...(hasExcludedAuthorFirebaseUids
+          ? { firebaseUid: { $nin: excludedAuthorFirebaseUids } }
+          : {}),
         ...buildFieldTokenMatch(
           ["caption", "location", "hashtags"],
           patterns.tokenRegexes,
@@ -467,8 +568,22 @@ const buildPlaceResults = (posts) => {
   return Array.from(placesMap.values()).map(({ postsCount, ...place }) => place);
 };
 
-const runUserSearch = async (keyword, page, limit, authFirebaseUid = "") => {
-  const records = await User.aggregate(buildUserSearchPipeline({ keyword, page, limit }));
+const runUserSearch = async (
+  keyword,
+  page,
+  limit,
+  authFirebaseUid = "",
+  searchBlockContext = createEmptySearchBlockContext(),
+) => {
+  const records = await User.aggregate(
+    buildUserSearchPipeline({
+      keyword,
+      page,
+      limit,
+      excludedUserObjectIds: searchBlockContext.blockedByUserObjectIds,
+      excludedFirebaseUids: searchBlockContext.blockedByFirebaseUids,
+    }),
+  );
   const hasMore = records.length > limit;
 
   return {
@@ -477,8 +592,30 @@ const runUserSearch = async (keyword, page, limit, authFirebaseUid = "") => {
   };
 };
 
-const runPostSearch = async (keyword, page, limit) => {
-  const records = await Post.aggregate(buildPostSearchPipeline({ keyword, page, limit }));
+const runPostSearch = async (
+  keyword,
+  page,
+  limit,
+  searchBlockContext = createEmptySearchBlockContext(),
+) => {
+  const excludedAuthorObjectIds = mergeObjectIdLists(
+    searchBlockContext.blockedUserObjectIds,
+    searchBlockContext.blockedByUserObjectIds,
+  );
+  const excludedAuthorFirebaseUids = mergeStringLists(
+    searchBlockContext.blockedFirebaseUids,
+    searchBlockContext.blockedByFirebaseUids,
+  );
+
+  const records = await Post.aggregate(
+    buildPostSearchPipeline({
+      keyword,
+      page,
+      limit,
+      excludedAuthorObjectIds,
+      excludedAuthorFirebaseUids,
+    }),
+  );
   const limitedRecords = records.slice(0, limit).map(mapPostSearchResult);
   const hasMore = records.length > limit;
 
@@ -526,23 +663,11 @@ const trackConfirmedSearch = async (keyword) => {
 export const searchContent = async (params = {}, authFirebaseUid = "") => {
   await ensureDatabaseConnection();
   const { keyword, page, limit, persistRecent } = resolveSearchOptions(params);
-  void authFirebaseUid;
-  const cacheKey = getSearchCacheKey({ keyword, page, limit });
-  const cachedResult = getCachedValue(searchCache, cacheKey);
-
-  if (cachedResult) {
-    if (persistRecent) {
-      trackConfirmedSearch(keyword).catch((error) => {
-        console.error("Failed to update trending search metadata:", error);
-      });
-    }
-
-    return cachedResult;
-  }
+  const searchBlockContext = await resolveSearchBlockContext(authFirebaseUid);
 
   const [usersResult, postsResult, tagsResult] = await Promise.all([
-    runUserSearch(keyword, page, limit, authFirebaseUid),
-    runPostSearch(keyword, page, limit),
+    runUserSearch(keyword, page, limit, authFirebaseUid, searchBlockContext),
+    runPostSearch(keyword, page, limit, searchBlockContext),
     runTagSearch(keyword, limit),
   ]);
 
@@ -554,7 +679,7 @@ export const searchContent = async (params = {}, authFirebaseUid = "") => {
     }
   }
 
-  const result = {
+  return {
     success: true,
     query: keyword,
     data: {
@@ -565,10 +690,6 @@ export const searchContent = async (params = {}, authFirebaseUid = "") => {
     },
     pagination: buildPagination(page, limit, usersResult.hasMore || postsResult.hasMore),
   };
-
-  setCachedValue(searchCache, cacheKey, result, SEARCH_CACHE_TTL_MS);
-
-  return result;
 };
 
 export const getRecentSearches = async (firebaseUid) => {
@@ -588,10 +709,6 @@ export const getTrendingSearches = async (params = {}) => {
   await ensureDatabaseConnection();
   const { limit } = resolveTrendingOptions(params);
 
-  if (trendingCache && trendingCache.limit >= limit && trendingCache.expiresAt > Date.now()) {
-    return trendingCache.items.slice(0, limit);
-  }
-
   const records = await TrendingSearch.find({})
     .sort({ count: -1, updatedAt: -1 })
     .limit(limit)
@@ -602,16 +719,8 @@ export const getTrendingSearches = async (params = {}) => {
     })
     .lean();
 
-  const items = records.map((record) => ({
+  return records.map((record) => ({
     keyword: record.keyword,
     count: record.count,
   }));
-
-  trendingCache = {
-    expiresAt: Date.now() + TRENDING_CACHE_TTL_MS,
-    limit,
-    items,
-  };
-
-  return items;
 };
