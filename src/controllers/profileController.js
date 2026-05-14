@@ -81,6 +81,10 @@ export const updateMyProfile = async (req, res) => {
       updates.coverImg = req.body.coverImg;
     }
 
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "coverTheme")) {
+      updates.coverTheme = req.body.coverTheme;
+    }
+
     if (Object.prototype.hasOwnProperty.call(req.body || {}, "photoURL")) {
       updates.photoURL = req.body.photoURL;
     }
