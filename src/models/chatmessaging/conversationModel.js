@@ -282,13 +282,18 @@ const embeddedMessageSchema = new Schema(
         {
           contentType: {
             type: String,
-            enum: ["post", "reel"],
+            enum: ["post", "reel", "profile"],
             required: true,
           },
           postId: {
             type: Schema.Types.ObjectId,
             ref: "Post",
-            required: true,
+            default: null,
+          },
+          userId: {
+            type: Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
           },
           thumbnailUrl: {
             type: String,
@@ -316,6 +321,26 @@ const embeddedMessageSchema = new Schema(
             default: "",
           },
           authorId: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          username: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          name: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          profilePhoto: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          bio: {
             type: String,
             trim: true,
             default: "",
