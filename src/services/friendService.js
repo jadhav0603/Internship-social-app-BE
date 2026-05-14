@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import FriendRequest from "../models/friendRequestModel.js";
 import Friendship from "../models/friendshipModel.js";
 import User from "../models/userModel.js";
-import { createAndPushNotification } from "./notificationService.js";
+import { createAndPushNotification, sendPushToUser } from "./notificationService.js";
 import { NOTIFICATION_TYPE } from "../models/notificationModel.js";
 import {
   deleteFriendRequestNotificationsByRequestId,
@@ -195,14 +195,12 @@ export const sendFriendRequest = async (firebaseUid, receiverIdRaw) => {
       },
     });
 
-    await createAndPushNotification({
-      recipientId: actor._id.toString(),
-      actorId: receiverId.toString(),
-      type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
-      requestId: reversePendingRequest._id.toString(),
+    await sendPushToUser({
+      userId: actor._id.toString(),
       title: "You are now friends",
       body: `You are now friends with ${getNotificationActorName(receiver)}.`,
       data: {
+        type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
         actorId: receiverId.toString(),
         requestId: reversePendingRequest._id.toString(),
         cta: "view_profile",
@@ -300,14 +298,12 @@ export const respondToFriendRequest = async (firebaseUid, requestIdRaw, action) 
       },
     });
 
-    await createAndPushNotification({
-      recipientId: actor._id.toString(),
-      actorId: request.senderId.toString(),
-      type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
-      requestId: request._id.toString(),
+    await sendPushToUser({
+      userId: actor._id.toString(),
       title: "You are now friends",
       body: `You are now friends with ${getNotificationActorName(sender)}.`,
       data: {
+        type: NOTIFICATION_TYPE.FRIEND_ACCEPTED,
         actorId: request.senderId.toString(),
         requestId: request._id.toString(),
         cta: "view_profile",
