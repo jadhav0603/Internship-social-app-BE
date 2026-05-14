@@ -6,6 +6,8 @@ import UserSettings from "../models/userSettingsModel.js";
 import { updateFirebaseUserDisplayName } from "../config/firebaseAdmin.js";
 
 const ABOUT_MAX_LENGTH = 160;
+const DEFAULT_AVATAR_URL =
+  "https://res.cloudinary.com/dkrmoi6r8/image/upload/v1778671126/image-Photoroom_cw8izx.png";
 
 const normalizeDisplayName = (displayName) =>
   typeof displayName === "string" ? displayName.trim() : "";
@@ -16,11 +18,17 @@ const normalizePhotoUrl = (photoURL) => (typeof photoURL === "string" ? photoURL
 
 const getResolvedCoverImage = (user) => normalizePhotoUrl(user?.coverImg);
 
+const getResolvedProfileImage = (user) =>
+  normalizePhotoUrl(user?.profileImage);
+
 const getResolvedGooglePhotoUrl = (user) =>
   normalizePhotoUrl(user?.googlePhotoURL);
 
 const getResolvedDisplayPhotoUrl = (user) =>
-  normalizePhotoUrl(user?.photoURL) || getResolvedGooglePhotoUrl(user);
+  getResolvedProfileImage(user) ||
+  normalizePhotoUrl(user?.googlePhotoURL) ||
+  normalizePhotoUrl(user?.photoURL) ||
+  DEFAULT_AVATAR_URL;
 
 const getProfilePostsFilter = (user) => {
   const mongoUserId = user?._id ? user._id.toString() : "";
@@ -208,6 +216,16 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
 
   if (Object.prototype.hasOwnProperty.call(updates, "coverImg")) {
     nextUpdates.coverImg = normalizePhotoUrl(updates.coverImg);
+  }
+
+  const nextGooglePhotoURL = getResolvedGooglePhotoUrl(currentUser);
+  const nextProfileImage = Object.prototype.hasOwnProperty.call(nextUpdates, "photoURL")
+    ? nextUpdates.photoURL
+    : normalizePhotoUrl(currentUser.profileImage);
+
+  if (Object.prototype.hasOwnProperty.call(updates, "photoURL")) {
+    nextUpdates.profileImage = nextProfileImage;
+    nextUpdates.photoURL = nextProfileImage || nextGooglePhotoURL || DEFAULT_AVATAR_URL;
   }
 
   if (hasDisplayNameChange) {

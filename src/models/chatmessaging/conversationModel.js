@@ -320,6 +320,16 @@ const embeddedMessageSchema = new Schema(
             trim: true,
             default: "",
           },
+          postUrl: {
+            type: String,
+            trim: true,
+            default: "",
+          },
+          deepLink: {
+            type: String,
+            trim: true,
+            default: "",
+          },
         },
         {
           _id: false,

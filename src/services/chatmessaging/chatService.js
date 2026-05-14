@@ -512,8 +512,26 @@ const toSessionResponse = (conversation, session) => ({
   updatedAt: session.updatedAt,
 });
 
+const getConversationParticipantEmailMap = (conversation) => {
+  const participantUserIds = getConversationParticipantUserIds(conversation);
+  const participantAddresses = getConversationParticipantAddresses(conversation);
+  const emailMap = new Map();
+
+  participantUserIds.forEach((participantId, index) => {
+    const normalizedEmail = normalizeEmail(participantAddresses[index] || "");
+    if (normalizedEmail) {
+      emailMap.set(String(participantId), normalizedEmail);
+    }
+  });
+
+  return emailMap;
+};
+
 const toMessageResponse = (message, currentUserId, conversation = null) => {
   const selfVisibility = getMessageVisibility(message, currentUserId);
+  const participantEmailMap = conversation
+    ? getConversationParticipantEmailMap(conversation)
+    : new Map();
   const otherParticipantState = conversation
     ? conversation.participantStates.find((state) => !idsEqual(state.userId, currentUserId))
     : null;
@@ -532,16 +550,37 @@ const toMessageResponse = (message, currentUserId, conversation = null) => {
       ? otherParticipantState.lastDeliveredMessageAt
       : null;
   const isGloballyDeleted = !message.isActive || Boolean(message.deletedForEveryoneAt);
+  const normalizedSharedContent =
+    isGloballyDeleted || !message.sharedContent
+      ? null
+      : {
+          contentType: message.sharedContent.contentType === "reel" ? "reel" : "post",
+          postId: message.sharedContent.postId
+            ? String(message.sharedContent.postId)
+            : "",
+          contentId: message.sharedContent.postId
+            ? String(message.sharedContent.postId)
+            : "",
+          thumbnailUrl: message.sharedContent.thumbnailUrl || "",
+          mediaUrl: message.sharedContent.mediaUrl || "",
+          caption: message.sharedContent.caption || "",
+          authorName: message.sharedContent.authorName || "",
+          authorAvatar: message.sharedContent.authorAvatar || "",
+          authorId: message.sharedContent.authorId || "",
+          postUrl: message.sharedContent.postUrl || `/posts/${String(message.sharedContent.postId || "")}`,
+          deepLink: message.sharedContent.deepLink || `socialapp://post/${String(message.sharedContent.postId || "")}`,
+        };
 
   return {
     id: message._id.toString(),
     conversationId: conversation?._id?.toString() || "",
     sessionId: message.sessionId.toString(),
     senderId: message.senderId.toString(),
+    senderEmail: participantEmailMap.get(String(message.senderId)) || "",
     type: message.type,
     text: isGloballyDeleted ? "" : message.text,
     attachments: isGloballyDeleted ? [] : message.attachments,
-    sharedContent: isGloballyDeleted ? null : (message.sharedContent || null),
+    sharedContent: normalizedSharedContent,
     isActive: selfVisibility?.isActive ?? true,
     editedAt: message.editedAt,
     deletedForEveryoneAt: message.deletedForEveryoneAt,
@@ -569,6 +608,7 @@ const toConversationSummary = (conversation, currentUserId, usersById, visibleLa
   const state = getParticipantState(conversation, currentUserId);
   const participantUserIds = getConversationParticipantUserIds(conversation);
   const participantAddresses = getConversationParticipantAddresses(conversation);
+  const participantEmailMap = getConversationParticipantEmailMap(conversation);
   const otherParticipantId = participantUserIds.find(
     (participantId) => !idsEqual(participantId, currentUserId),
   );
@@ -601,6 +641,7 @@ const toConversationSummary = (conversation, currentUserId, usersById, visibleLa
           messageId: String(visibleLastMessage._id),
           sessionId: String(visibleLastMessage.sessionId),
           senderId: String(visibleLastMessage.senderId),
+          senderEmail: participantEmailMap.get(String(visibleLastMessage.senderId)) || "",
           type: visibleLastMessage.type,
           textPreview: buildMessagePreview(visibleLastMessage),
           createdAt: visibleLastMessage.createdAt,
@@ -705,8 +746,19 @@ const ensureConversation = async (currentUser, otherUser) => {
 };
 
 const resolveOtherUser = async (otherUserId) => {
-  const parsedOtherUserId = ensureObjectId(otherUserId, "participant user id");
-  const user = await User.findById(parsedOtherUserId);
+  const rawValue = typeof otherUserId === "string" ? otherUserId.trim() : String(otherUserId || "");
+
+  if (!rawValue) {
+    throw new Error("participant user id is required.");
+  }
+
+  const normalizedEmail = normalizeEmail(rawValue);
+  const lookupQuery = Types.ObjectId.isValid(rawValue)
+    ? { _id: new Types.ObjectId(rawValue) }
+    : normalizedEmail && normalizedEmail.includes("@")
+    ? { email: normalizedEmail }
+    : { firebaseUid: rawValue };
+  const user = await User.findOne(lookupQuery);
 
   if (!user) {
     throw new Error("Target user not found.");
@@ -999,11 +1051,7 @@ export const getConversationSummaryForUser = async (currentUser, conversationId)
 
 export const startConversation = async (currentUser, participantUserId) => {
   const otherUser = await resolveOtherUser(participantUserId);
-  const conversation = await findConversationByParticipants(currentUser, otherUser);
-
-  if (!conversation) {
-    return createPendingConversationSummary(currentUser, otherUser);
-  }
+  const conversation = await ensureConversation(currentUser, otherUser);
 
   const didSyncMetadata = syncConversationParticipantMetadata(conversation, [currentUser, otherUser]);
   restoreParticipantState(conversation, currentUser._id);
@@ -1294,6 +1342,14 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
           authorId:
             typeof payload.sharedContent.authorId === "string"
               ? payload.sharedContent.authorId.trim()
+              : "",
+          postUrl:
+            typeof payload.sharedContent.postUrl === "string"
+              ? payload.sharedContent.postUrl.trim()
+              : "",
+          deepLink:
+            typeof payload.sharedContent.deepLink === "string"
+              ? payload.sharedContent.deepLink.trim()
               : "",
         }
       : null;

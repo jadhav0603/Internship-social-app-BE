@@ -2,6 +2,7 @@ import { ensureDatabaseConnection } from "../config/database.js";
 import Post from "../models/postModel.js";
 import TrendingSearch from "../models/trendingSearchModel.js";
 import User from "../models/userModel.js";
+import UserSettings from "../models/userSettingsModel.js";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
@@ -10,11 +11,7 @@ const DEFAULT_TRENDING_LIMIT = 10;
 const MAX_TRENDING_LIMIT = 20;
 const MIN_QUERY_LENGTH = 2;
 const MAX_KEYWORD_LENGTH = 100;
-const SEARCH_CACHE_TTL_MS = 30 * 1000;
-const TRENDING_CACHE_TTL_MS = 2 * 60 * 1000;
-
-const searchCache = new Map();
-let trendingCache = null;
+const USER_SETTINGS_COLLECTION = UserSettings.collection.name;
 
 class SearchServiceError extends Error {
   constructor(message, statusCode = 400) {
@@ -163,17 +160,38 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
 
   return [
     {
+      $lookup: {
+        from: USER_SETTINGS_COLLECTION,
+        localField: "_id",
+        foreignField: "userId",
+        as: "_settings",
+      },
+    },
+    {
       $addFields: {
         _displayNameValue: { $ifNull: ["$displayName", ""] },
         _bioValue: { $ifNull: ["$bio", ""] },
         _emailValue: { $ifNull: ["$email", ""] },
+        _usernameValue: {
+          $ifNull: [
+            {
+              $let: {
+                vars: {
+                  settings: { $arrayElemAt: ["$_settings", 0] },
+                },
+                in: "$$settings.profile.username",
+              },
+            },
+            "",
+          ],
+        },
       },
     },
     {
       $match: {
         firebaseUid: { $exists: true, $ne: "" },
         ...buildFieldTokenMatch(
-          ["displayName", "bio", "email"],
+          ["displayName", "bio", "email", "_usernameValue"],
           patterns.tokenRegexes,
         ),
       },
@@ -185,6 +203,9 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
             createRegexScoreExpression("_displayNameValue", patterns.combinedExactRegex, 120),
             createRegexScoreExpression("_displayNameValue", patterns.combinedPrefixRegex, 90),
             createRegexScoreExpression("_displayNameValue", patterns.combinedContainsRegex, 70),
+            createRegexScoreExpression("_usernameValue", patterns.combinedExactRegex, 115),
+            createRegexScoreExpression("_usernameValue", patterns.combinedPrefixRegex, 95),
+            createRegexScoreExpression("_usernameValue", patterns.combinedContainsRegex, 75),
             createRegexScoreExpression("_bioValue", patterns.combinedContainsRegex, 40),
             createRegexScoreExpression("_emailValue", patterns.combinedContainsRegex, 35),
           ],
@@ -205,8 +226,10 @@ const buildUserSearchPipeline = ({ keyword, page, limit }) => {
         firebaseUid: 1,
         displayName: 1,
         bio: 1,
+        profileImage: 1,
         photoURL: 1,
         googlePhotoURL: 1,
+        username: "$_usernameValue",
       },
     },
   ];
@@ -378,6 +401,7 @@ const mapUserSearchResult = (user, authFirebaseUid = "") => {
     _id: user._id.toString(),
     id: user._id.toString(),
     firebaseUid: user.firebaseUid || "",
+    username: user.username || "",
     displayName: user.displayName || "",
     bio: user.bio || "",
     photoURL: user.profileImage || user.photoURL || user.googlePhotoURL || "",
