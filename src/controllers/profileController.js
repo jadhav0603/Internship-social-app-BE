@@ -37,7 +37,7 @@ export const getMyProfile = async (req, res) => {
 export const getProfileByIdParam = async (req, res) => {
   try {
     const authUid = getAuthenticatedUid(req);
-    const profile = await getProfileById(req.params?.userId || "");
+    const profile = await getProfileById(req.params?.userId || "", authUid);
 
     if (!profile) {
       return res.status(404).json({
@@ -110,7 +110,7 @@ export const updateMyProfile = async (req, res) => {
 export const getProfileByIdForViewer = async (req, res) => {
   try {
     const authUid = getAuthenticatedUid(req);
-    const profile = await getProfileById(req.params?.userId || "");
+    const profile = await getProfileById(req.params?.userId || "", authUid);
 
     if (!profile) {
       return res.status(404).json({
@@ -137,7 +137,7 @@ export const getProfileByIdForViewer = async (req, res) => {
 export const getUserProfile = async (req, res) => {
   try {
     const authUid = getAuthenticatedUid(req);
-    const profile = await getProfileByIdentifier(req.params?.identifier);
+    const profile = await getProfileByIdentifier(req.params?.identifier, authUid);
 
     if (!profile) {
       return res.status(404).json({

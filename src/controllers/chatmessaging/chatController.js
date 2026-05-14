@@ -39,7 +39,8 @@ const handleChatError = (res, error) => {
     statusCode = 404;
   } else if (
     message.includes("Only the sender") ||
-    message.includes("not a participant")
+    message.includes("not a participant") ||
+    message.includes("no longer message this account")
   ) {
     statusCode = 403;
   }

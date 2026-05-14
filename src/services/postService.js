@@ -989,6 +989,31 @@ export const getPostsCollection = async ({
     postId,
     query,
   });
+  const viewerContext = await getViewerContext(viewerFirebaseUid);
+  const authorIds = Array.from(
+    new Set(
+      result.posts
+        .map((entry) => getAuthorIdFromPost(entry))
+        .filter((entry) => /^[a-f\d]{24}$/i.test(entry)),
+    ),
+  );
+  const settingsRows = authorIds.length
+    ? await UserSettings.find({ userId: { $in: authorIds } }).select("userId privacy.accountVisibility")
+    : [];
+  const visibilityByUserId = buildVisibilityMap(settingsRows);
+  const visiblePosts = result.posts.filter((post) =>
+    canViewerSeePost({
+      post,
+      viewerUserId: viewerContext.viewerUserId,
+      viewerFirebaseUid: viewerContext.viewerFirebaseUid,
+      friendIdSet: viewerContext.friendIdSet,
+      blockedUserIdSet: viewerContext.blockedUserIdSet,
+      blockedFirebaseUidSet: viewerContext.blockedFirebaseUidSet,
+      blockedByUserIdSet: viewerContext.blockedByUserIdSet,
+      blockedByFirebaseUidSet: viewerContext.blockedByFirebaseUidSet,
+      visibilityByUserId,
+    }),
+  );
   let bookmarkedPostIds = new Set();
   let likedPostIds = new Set();
 
@@ -996,7 +1021,7 @@ export const getPostsCollection = async ({
     const user = await User.findOne({ firebaseUid: viewerFirebaseUid });
 
     if (user) {
-      const postIds = result.posts.map(post => post._id);
+      const postIds = visiblePosts.map((post) => post._id);
       const [bookmarks, likes] = await Promise.all([
         Bookmark.find({ userId: user._id, postId: { $in: postIds } }).select("postId"),
         Like.find({ userId: user._id, targetType: "post", targetId: { $in: postIds } }).select("targetId"),
@@ -1008,7 +1033,7 @@ export const getPostsCollection = async ({
   }
 
   return {
-    posts: result.posts.map((post) => {
+    posts: visiblePosts.map((post) => {
       const response = toPostResponse(post, post.author);
       response.isBookmarked = bookmarkedPostIds.has(response.id);
       response.isLiked = likedPostIds.has(response.id);

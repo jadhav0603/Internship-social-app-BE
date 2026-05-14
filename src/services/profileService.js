@@ -6,6 +6,7 @@ import UserSettings from "../models/userSettingsModel.js";
 import { updateFirebaseUserDisplayName } from "../config/firebaseAdmin.js";
 
 const ABOUT_MAX_LENGTH = 160;
+const SUPPORTED_POST_PRIVACY_VALUES = new Set(["public", "friends", "private"]);
 const DEFAULT_AVATAR_URL =
   "https://res.cloudinary.com/dkrmoi6r8/image/upload/v1778671126/image-Photoroom_cw8izx.png";
 
@@ -53,6 +54,89 @@ const getProfilePostsFilter = (user) => {
   };
 };
 
+const normalizePostPrivacy = (value) => {
+  const privacy = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (!SUPPORTED_POST_PRIVACY_VALUES.has(privacy)) {
+    return "public";
+  }
+  return privacy;
+};
+
+const isViewerProfileOwner = (user, viewerFirebaseUid) => {
+  const normalizedViewerFirebaseUid =
+    typeof viewerFirebaseUid === "string" ? viewerFirebaseUid.trim() : "";
+  const normalizedProfileFirebaseUid =
+    typeof user?.firebaseUid === "string" ? user.firebaseUid.trim() : "";
+
+  return Boolean(normalizedViewerFirebaseUid && normalizedViewerFirebaseUid === normalizedProfileFirebaseUid);
+};
+
+const areUsersFriends = async (viewerUserId, profileUserId) => {
+  if (!viewerUserId || !profileUserId) {
+    return false;
+  }
+
+  const friendship = await Friendship.findOne({
+    $or: [
+      { userA: viewerUserId, userB: profileUserId },
+      { userA: profileUserId, userB: viewerUserId },
+    ],
+  }).select("_id");
+
+  return Boolean(friendship?._id);
+};
+
+const getProfileVisibilityContext = async (user, viewerFirebaseUid = "") => {
+  const isOwnProfile = isViewerProfileOwner(user, viewerFirebaseUid);
+  const settings = await UserSettings.findOne({ userId: user._id }).select("privacy.accountVisibility");
+  const isPrivateAccount = settings?.privacy?.accountVisibility === "private";
+
+  if (isOwnProfile) {
+    return {
+      isOwnProfile: true,
+      isPrivateAccount,
+      viewerIsFriend: true,
+      canViewPosts: true,
+    };
+  }
+
+  const viewerUid = typeof viewerFirebaseUid === "string" ? viewerFirebaseUid.trim() : "";
+  let viewerIsFriend = false;
+
+  if (viewerUid) {
+    const viewer = await User.findOne({ firebaseUid: viewerUid }).select("_id");
+    viewerIsFriend = viewer?._id ? await areUsersFriends(viewer._id, user._id) : false;
+  }
+
+  return {
+    isOwnProfile: false,
+    isPrivateAccount,
+    viewerIsFriend,
+    canViewPosts: isPrivateAccount ? viewerIsFriend : true,
+  };
+};
+
+const canViewerSeeProfilePost = (post, visibilityContext) => {
+  if (visibilityContext.isOwnProfile) {
+    return true;
+  }
+
+  if (!visibilityContext.canViewPosts) {
+    return false;
+  }
+
+  const privacy = normalizePostPrivacy(post?.privacy);
+  if (privacy === "private") {
+    return false;
+  }
+
+  if (privacy === "friends") {
+    return visibilityContext.viewerIsFriend;
+  }
+
+  return true;
+};
+
 const getExistingFriendIds = async (userId) => {
   const friendships = await Friendship.find({
     $or: [{ userA: userId }, { userB: userId }],
@@ -97,13 +181,22 @@ const toProfilePost = (post) => {
   };
 };
 
-const getProfilePayload = async (user) => {
+const getProfilePayload = async (user, viewerFirebaseUid = "") => {
   const profilePostsFilter = getProfilePostsFilter(user);
-  const [profilePosts, postsCount, friendIds] = await Promise.all([
-    Post.find(profilePostsFilter).sort({ createdAt: -1 }).lean(),
-    Post.countDocuments(profilePostsFilter),
+  const [visibilityContext, friendIds] = await Promise.all([
+    getProfileVisibilityContext(user, viewerFirebaseUid),
     getExistingFriendIds(user._id),
   ]);
+
+  let visibleProfilePosts = [];
+  if (visibilityContext.canViewPosts || visibilityContext.isOwnProfile) {
+    const profilePosts = await Post.find(profilePostsFilter).sort({ createdAt: -1 }).lean();
+    visibleProfilePosts = profilePosts.filter((post) =>
+      canViewerSeeProfilePost(post, visibilityContext),
+    );
+  }
+
+  const postsCount = visibleProfilePosts.length;
 
   return {
     id: user._id.toString(),
@@ -122,23 +215,25 @@ const getProfilePayload = async (user) => {
       posts: postsCount,
       friends: friendIds.length,
     },
-    profilePosts: profilePosts.map(toProfilePost),
+    profilePosts: visibleProfilePosts.map(toProfilePost),
+    isPrivateAccount: visibilityContext.isPrivateAccount,
+    canViewPosts: visibilityContext.canViewPosts,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };
 };
 
-export const getProfileByFirebaseUid = async (firebaseUid) => {
+export const getProfileByFirebaseUid = async (firebaseUid, viewerFirebaseUid = firebaseUid) => {
   const user = await User.findOne({ firebaseUid });
 
   if (!user) {
     return null;
   }
 
-  return getProfilePayload(user);
+  return getProfilePayload(user, viewerFirebaseUid);
 };
 
-export const getProfileByIdentifier = async (identifier) => {
+export const getProfileByIdentifier = async (identifier, viewerFirebaseUid = "") => {
   const normalizedIdentifier = typeof identifier === "string" ? identifier.trim() : "";
 
   if (!normalizedIdentifier) {
@@ -157,10 +252,10 @@ export const getProfileByIdentifier = async (identifier) => {
     return null;
   }
 
-  return getProfilePayload(user);
+  return getProfilePayload(user, viewerFirebaseUid);
 };
 
-export const getProfileById = async (userId) => {
+export const getProfileById = async (userId, viewerFirebaseUid = "") => {
   const normalizedUserId = typeof userId === "string" ? userId.trim() : "";
 
   if (!normalizedUserId || !mongoose.Types.ObjectId.isValid(normalizedUserId)) {
@@ -173,7 +268,7 @@ export const getProfileById = async (userId) => {
     return null;
   }
 
-  return getProfilePayload(user);
+  return getProfilePayload(user, viewerFirebaseUid);
 };
 
 export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
@@ -260,5 +355,5 @@ export const updateProfileByFirebaseUid = async (firebaseUid, updates = {}) => {
     );
   }
 
-  return getProfilePayload(user);
+  return getProfilePayload(user, firebaseUid);
 };

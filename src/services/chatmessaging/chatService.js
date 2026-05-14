@@ -10,6 +10,7 @@ const DEFAULT_CONVERSATION_LIMIT = 20;
 const DEFAULT_SESSION_LIMIT = 20;
 const DEFAULT_MESSAGE_LIMIT = 50;
 const MAX_LIMIT = 100;
+const MESSAGING_BLOCKED_ERROR_MESSAGE = "You can no longer message this account.";
 
 const clampLimit = (value, fallback) => {
   const parsed = Number(value);
@@ -33,6 +34,143 @@ const idsEqual = (left, right) => String(left) === String(right);
 
 const normalizeEmail = (value) =>
   typeof value === "string" ? value.trim().toLowerCase() : "";
+
+const normalizeComparableValue = (value) =>
+  value === undefined || value === null ? "" : String(value).trim();
+
+const normalizeLower = (value) =>
+  typeof value === "string" ? value.trim().toLowerCase() : "";
+
+const doesBlockedEntryMatchUser = (entry, user) => {
+  const targetUserId = normalizeComparableValue(user?._id);
+  const targetFirebaseUid = normalizeComparableValue(user?.firebaseUid);
+  const targetEmail = normalizeLower(user?.email);
+  const targetDisplayName = normalizeLower(user?.displayName);
+
+  const blockedUserId = normalizeComparableValue(entry?.userId);
+  const blockedFirebaseUid = normalizeComparableValue(entry?.firebaseUid);
+  const blockedEmail = normalizeLower(entry?.email);
+  const blockedUsername = normalizeLower(entry?.username);
+  const blockedDisplayName = normalizeLower(entry?.displayName);
+
+  return (
+    (blockedUserId && blockedUserId === targetUserId) ||
+    (blockedFirebaseUid && blockedFirebaseUid === targetFirebaseUid) ||
+    (blockedEmail && blockedEmail === targetEmail) ||
+    (blockedUsername && (blockedUsername === targetDisplayName || blockedUsername === targetEmail)) ||
+    (blockedDisplayName && blockedDisplayName === targetDisplayName)
+  );
+};
+
+const isUserBlockedBySettings = (settings, targetUser) => {
+  const blockedAccounts = Array.isArray(settings?.blockedAccounts)
+    ? settings.blockedAccounts
+    : [];
+
+  return blockedAccounts.some((entry) => doesBlockedEntryMatchUser(entry, targetUser));
+};
+
+const loadMessagingBlockSettingsByUserId = async (userIds = []) => {
+  const uniqueIds = [...new Set(
+    userIds
+      .map((userId) => normalizeComparableValue(userId))
+      .filter((userId) => Types.ObjectId.isValid(userId)),
+  )];
+
+  if (uniqueIds.length === 0) {
+    return new Map();
+  }
+
+  const rows = await UserSettings.find({
+    userId: { $in: uniqueIds.map((userId) => new Types.ObjectId(userId)) },
+  })
+    .select("userId blockedAccounts")
+    .lean();
+
+  return new Map(
+    rows.map((row) => [normalizeComparableValue(row.userId), row]),
+  );
+};
+
+const resolveMessagingBlockStateFromSettings = (
+  currentUser,
+  otherUser,
+  settingsByUserId = new Map(),
+) => {
+  const currentSettings =
+    settingsByUserId.get(normalizeComparableValue(currentUser?._id)) || null;
+  const otherSettings =
+    settingsByUserId.get(normalizeComparableValue(otherUser?._id)) || null;
+  const blockedByCurrentUser = isUserBlockedBySettings(currentSettings, otherUser);
+  const blockedByOtherUser = isUserBlockedBySettings(otherSettings, currentUser);
+
+  if (blockedByCurrentUser) {
+    return {
+      messagingBlocked: true,
+      messagingBlockedReason: "blocked_by_you",
+    };
+  }
+
+  if (blockedByOtherUser) {
+    return {
+      messagingBlocked: true,
+      messagingBlockedReason: "blocked_by_other",
+    };
+  }
+
+  return {
+    messagingBlocked: false,
+    messagingBlockedReason: null,
+  };
+};
+
+const resolveMessagingBlockState = async (
+  currentUser,
+  otherUser,
+  settingsByUserId = null,
+) => {
+  if (!currentUser?._id || !otherUser?._id) {
+    return {
+      messagingBlocked: false,
+      messagingBlockedReason: null,
+    };
+  }
+
+  if (settingsByUserId instanceof Map) {
+    return resolveMessagingBlockStateFromSettings(
+      currentUser,
+      otherUser,
+      settingsByUserId,
+    );
+  }
+
+  const loadedSettingsByUserId = await loadMessagingBlockSettingsByUserId([
+    currentUser._id,
+    otherUser._id,
+  ]);
+
+  return resolveMessagingBlockStateFromSettings(
+    currentUser,
+    otherUser,
+    loadedSettingsByUserId,
+  );
+};
+
+const assertMessagingAllowedBetweenUsers = async (
+  currentUser,
+  otherUser,
+  settingsByUserId = null,
+) => {
+  const blockState = await resolveMessagingBlockState(
+    currentUser,
+    otherUser,
+    settingsByUserId,
+  );
+
+  if (blockState.messagingBlocked) {
+    throw new Error(MESSAGING_BLOCKED_ERROR_MESSAGE);
+  }
+};
 
 const getConversationParticipantUserIds = (conversation) => {
   const candidates = [
@@ -604,7 +742,13 @@ const toParticipantSummaryFromFallback = (user, email, fallbackId) => ({
   photoURL: getPreferredPhotoUrl(user),
 });
 
-const toConversationSummary = (conversation, currentUserId, usersById, visibleLastMessage = null) => {
+const toConversationSummary = (
+  conversation,
+  currentUserId,
+  usersById,
+  visibleLastMessage = null,
+  messagingBlockState = null,
+) => {
   const state = getParticipantState(conversation, currentUserId);
   const participantUserIds = getConversationParticipantUserIds(conversation);
   const participantAddresses = getConversationParticipantAddresses(conversation);
@@ -654,6 +798,8 @@ const toConversationSummary = (conversation, currentUserId, usersById, visibleLa
     isMutedMessages: state?.isMutedMessages ?? false,
     isMutedCalls: state?.isMutedCalls ?? false,
     isPending: false,
+    messagingBlocked: Boolean(messagingBlockState?.messagingBlocked),
+    messagingBlockedReason: messagingBlockState?.messagingBlockedReason || null,
     participantUserId: otherParticipantId ? String(otherParticipantId) : null,
     otherParticipantLastReadAt: otherParticipantState?.lastReadMessageAt || null,
     otherParticipantLastDeliveredAt: otherParticipantState?.lastDeliveredMessageAt || null,
@@ -679,6 +825,8 @@ const createPendingConversationSummary = (currentUser, otherUser, conversation =
     isMutedMessages: false,
     isMutedCalls: false,
     isPending: !conversation?._id,
+    messagingBlocked: false,
+    messagingBlockedReason: null,
     participantUserId: otherUser._id.toString(),
     otherParticipantLastReadAt: null,
     otherParticipantLastDeliveredAt: null,
@@ -709,6 +857,8 @@ const ensureConversation = async (currentUser, otherUser) => {
   if (idsEqual(currentUser._id, otherUser._id)) {
     throw new Error("You cannot create a conversation with yourself.");
   }
+
+  await assertMessagingAllowedBetweenUsers(currentUser, otherUser);
 
   let conversation = await findConversationByParticipants(currentUser, otherUser);
 
@@ -1035,6 +1185,47 @@ const resolveConversationForMessage = async (currentUser, conversationId, payloa
   return ensureConversation(currentUser, otherUser);
 };
 
+const resolveOtherParticipantUser = (conversation, currentUserId, usersById) => {
+  const participantUserIds = getConversationParticipantUserIds(conversation);
+  const otherParticipantId = participantUserIds.find(
+    (participantId) => !idsEqual(participantId, currentUserId),
+  );
+
+  if (!otherParticipantId) {
+    return null;
+  }
+
+  return usersById.get(String(otherParticipantId)) || null;
+};
+
+const resolveConversationMessagingBlockState = async (
+  conversation,
+  currentUser,
+  usersById,
+  settingsByUserId = null,
+) => {
+  const resolvedCurrentUser =
+    usersById.get(normalizeComparableValue(currentUser?._id)) || currentUser;
+  const otherUser = resolveOtherParticipantUser(
+    conversation,
+    resolvedCurrentUser._id,
+    usersById,
+  );
+
+  if (!otherUser) {
+    return {
+      messagingBlocked: false,
+      messagingBlockedReason: null,
+    };
+  }
+
+  return resolveMessagingBlockState(
+    resolvedCurrentUser,
+    otherUser,
+    settingsByUserId,
+  );
+};
+
 export const getConversationSummaryForUser = async (currentUser, conversationId) => {
   const conversation = await getConversationDocumentForUser(currentUser, conversationId);
   const usersById = await loadParticipantUsers(getConversationParticipantUserIds(conversation));
@@ -1045,8 +1236,19 @@ export const getConversationSummaryForUser = async (currentUser, conversationId)
   }
 
   const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
+  const messagingBlockState = await resolveConversationMessagingBlockState(
+    conversation,
+    currentUser,
+    usersById,
+  );
 
-  return toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage);
+  return toConversationSummary(
+    conversation,
+    currentUser._id,
+    usersById,
+    visibleLastMessage,
+    messagingBlockState,
+  );
 };
 
 export const startConversation = async (currentUser, participantUserId) => {
@@ -1062,8 +1264,15 @@ export const startConversation = async (currentUser, participantUserId) => {
 
   const usersById = await loadParticipantUsers(getConversationParticipantUserIds(conversation));
   const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
+  const messagingBlockState = await resolveMessagingBlockState(currentUser, otherUser);
 
-  return toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage);
+  return toConversationSummary(
+    conversation,
+    currentUser._id,
+    usersById,
+    visibleLastMessage,
+    messagingBlockState,
+  );
 };
 
 export const listConversations = async (currentUser, query = {}) => {
@@ -1095,6 +1304,7 @@ export const listConversations = async (currentUser, query = {}) => {
     ),
   ];
   const usersById = await loadParticipantUsers(participantIds);
+  const messagingSettingsByUserId = await loadMessagingBlockSettingsByUserId(participantIds);
   await Promise.all(
     pageItems.map(async (conversation) => {
       if (syncConversationMetadataFromUserMap(conversation, usersById)) {
@@ -1104,13 +1314,23 @@ export const listConversations = async (currentUser, query = {}) => {
   );
 
   return {
-    items: pageItems.map((conversation) =>
-      toConversationSummary(
-        conversation,
-        currentUser._id,
-        usersById,
-        findLatestVisibleMessage(conversation, currentUser._id),
-      ),
+    items: await Promise.all(
+      pageItems.map(async (conversation) => {
+        const messagingBlockState = await resolveConversationMessagingBlockState(
+          conversation,
+          currentUser,
+          usersById,
+          messagingSettingsByUserId,
+        );
+
+        return toConversationSummary(
+          conversation,
+          currentUser._id,
+          usersById,
+          findLatestVisibleMessage(conversation, currentUser._id),
+          messagingBlockState,
+        );
+      }),
     ),
     nextCursor: nextCursorSource ? nextCursorSource._id.toString() : null,
   };
@@ -1181,9 +1401,20 @@ export const openConversation = async (currentUser, conversationId, query = {}) 
   }
 
   const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id, clearedAt);
+  const messagingBlockState = await resolveConversationMessagingBlockState(
+    conversation,
+    currentUser,
+    usersById,
+  );
 
   return {
-    conversation: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
+    conversation: toConversationSummary(
+      conversation,
+      currentUser._id,
+      usersById,
+      visibleLastMessage,
+      messagingBlockState,
+    ),
     sessions: sessionsResult,
     messages: messagesResult,
     readState: {
@@ -1216,10 +1447,21 @@ export const markConversationAsRead = async (currentUser, conversationId, readAt
 
   const usersById = await loadParticipantUsers(getConversationParticipantUserIds(conversation));
   const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
+  const messagingBlockState = await resolveConversationMessagingBlockState(
+    conversation,
+    currentUser,
+    usersById,
+  );
 
   return {
     conversation,
-    summary: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
+    summary: toConversationSummary(
+      conversation,
+      currentUser._id,
+      usersById,
+      visibleLastMessage,
+      messagingBlockState,
+    ),
     updated: didUpdate,
     lastReadAt: nextReadAt,
   };
@@ -1239,10 +1481,21 @@ export const markConversationAsDelivered = async (
 
   const usersById = await loadParticipantUsers(getConversationParticipantUserIds(conversation));
   const visibleLastMessage = findLatestVisibleMessage(conversation, currentUser._id);
+  const messagingBlockState = await resolveConversationMessagingBlockState(
+    conversation,
+    currentUser,
+    usersById,
+  );
 
   return {
     conversation,
-    summary: toConversationSummary(conversation, currentUser._id, usersById, visibleLastMessage),
+    summary: toConversationSummary(
+      conversation,
+      currentUser._id,
+      usersById,
+      visibleLastMessage,
+      messagingBlockState,
+    ),
     updated: didUpdate,
     lastDeliveredAt:
       getParticipantState(conversation, currentUser._id)?.lastDeliveredMessageAt || null,
@@ -1290,6 +1543,21 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
     conversationId,
     payload,
   );
+  const participantUserIds = getConversationParticipantUserIds(conversation);
+  const otherParticipantId = participantUserIds.find(
+    (participantId) => !idsEqual(participantId, currentUser._id),
+  );
+
+  if (!otherParticipantId) {
+    throw new Error("Unable to resolve conversation participant.");
+  }
+
+  const otherUser = await User.findById(otherParticipantId);
+  if (!otherUser) {
+    throw new Error("Target user not found.");
+  }
+
+  await assertMessagingAllowedBetweenUsers(currentUser, otherUser);
 
   let session = null;
 
