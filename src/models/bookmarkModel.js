@@ -22,7 +22,6 @@ const bookmarkSchema = new mongoose.Schema(
 );
 
 bookmarkSchema.index({ postId: 1, userId: 1 }, { unique: true });
-bookmarkSchema.index({ userId: 1, postId: 1 }, { name: "bookmark_user_posts_idx" });
 
 const Bookmark = mongoose.models.Bookmark || mongoose.model("Bookmark", bookmarkSchema);
 

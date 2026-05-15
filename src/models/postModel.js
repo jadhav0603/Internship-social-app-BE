@@ -259,9 +259,6 @@ postSchema.pre("validate", function validatePostContent() {
 
 postSchema.index({ isActive: 1, createdAt: -1, _id: -1 }, { name: "post_feed_page_idx" });
 postSchema.index({ createdAt: -1 });
-postSchema.index({ isActive: 1, createdAt: -1, _id: -1 }, { name: "post_feed_page_idx" });
-postSchema.index({ firebaseUid: 1, isActive: 1, createdAt: -1 }, { name: "post_firebase_profile_idx" });
-postSchema.index({ author: 1, isActive: 1, createdAt: -1 }, { name: "post_author_profile_idx" });
 postSchema.index({ caption: 1 }, { name: "post_caption_idx" });
 postSchema.index({ location: 1 }, { name: "post_location_idx" });
 postSchema.index(
