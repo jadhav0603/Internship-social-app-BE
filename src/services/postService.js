@@ -6,6 +6,7 @@ import UserSettings from "../models/userSettingsModel.js";
 import Bookmark from "../models/bookmarkModel.js";
 import Like from "../models/reactionModel.js";
 import env from "../config/env.js";
+import { AppError, toObjectId } from "../utils/errors.js";
 
 const MAX_CAPTION_LENGTH = 500;
 const MAX_LOCATION_LENGTH = 120;
@@ -675,6 +676,76 @@ const buildVisibilityMap = (settingsRows = []) => {
   return visibilityByUserId;
 };
 
+const buildSinglePostVisibilityContext = async ({ post, viewerFirebaseUid = "" }) => {
+  const authorId = getAuthorIdFromPost(post);
+  const authorFirebaseUid = getAuthorFirebaseUidFromPost(post);
+  const authorObjectId =
+    authorId && mongoose.Types.ObjectId.isValid(authorId)
+      ? new mongoose.Types.ObjectId(authorId)
+      : null;
+  const normalizedViewerFirebaseUid = normalizeText(viewerFirebaseUid);
+  const viewer = normalizedViewerFirebaseUid
+    ? await User.findOne({ firebaseUid: normalizedViewerFirebaseUid }).select("_id firebaseUid")
+    : null;
+  const viewerUserId = viewer?._id?.toString() || "";
+  const visibilityByUserId = new Map();
+
+  let isFriend = false;
+  let viewerBlocksAuthor = false;
+  let authorBlocksViewer = false;
+
+  if (authorObjectId) {
+    const [authorSettings, friendship, blockedByViewer, blockedByAuthor] = await Promise.all([
+      UserSettings.findOne({ userId: authorObjectId }).select("privacy.accountVisibility"),
+      viewer?._id
+        ? Friendship.exists({
+            $or: [
+              { userA: viewer._id, userB: authorObjectId },
+              { userA: authorObjectId, userB: viewer._id },
+            ],
+          })
+        : null,
+      viewer?._id
+        ? UserSettings.exists({
+            userId: viewer._id,
+            $or: [
+              { "blockedAccounts.userId": authorObjectId },
+              { "blockedAccounts.firebaseUid": authorFirebaseUid },
+            ],
+          })
+        : null,
+      viewer?._id
+        ? UserSettings.exists({
+            userId: authorObjectId,
+            $or: [
+              { "blockedAccounts.userId": viewer._id },
+              { "blockedAccounts.firebaseUid": normalizeText(viewer.firebaseUid) },
+            ],
+          })
+        : null,
+    ]);
+
+    if (authorSettings?.privacy?.accountVisibility === "private") {
+      visibilityByUserId.set(authorId, "private");
+    }
+
+    isFriend = Boolean(friendship);
+    viewerBlocksAuthor = Boolean(blockedByViewer);
+    authorBlocksViewer = Boolean(blockedByAuthor);
+  }
+
+  return {
+    viewerUserId,
+    viewerFirebaseUid: normalizeText(viewer?.firebaseUid || normalizedViewerFirebaseUid),
+    friendIdSet: new Set(isFriend && authorId ? [authorId] : []),
+    blockedUserIdSet: new Set(viewerBlocksAuthor && authorId ? [authorId] : []),
+    blockedFirebaseUidSet: new Set(viewerBlocksAuthor && authorFirebaseUid ? [authorFirebaseUid] : []),
+    blockedByUserIdSet: new Set(authorBlocksViewer && authorId ? [authorId] : []),
+    blockedByFirebaseUidSet: new Set(authorBlocksViewer && authorFirebaseUid ? [authorFirebaseUid] : []),
+    visibilityByUserId,
+  };
+};
+
 const canViewerSeePost = ({
   post,
   viewerUserId,
@@ -966,6 +1037,65 @@ export const toggleSavePost = async (firebaseUid, postId) => {
       savesCount: post?.savesCount || 0,
     };
   }
+};
+
+export const getSharedPostById = async ({ postId, viewerFirebaseUid = "" } = {}) => {
+  const normalizedPostId = toObjectId(postId, "postId");
+  const post = await Post.findById(normalizedPostId).populate("author");
+
+  if (!post) {
+    throw new AppError("This shared post could not be found.", 404, "SHARED_POST_NOT_FOUND");
+  }
+
+  if (post.isActive === false) {
+    throw new AppError("This shared post is no longer available.", 404, "SHARED_POST_DELETED");
+  }
+
+  const visibilityContext = await buildSinglePostVisibilityContext({
+    post,
+    viewerFirebaseUid,
+  });
+
+  const canAccessPost = canViewerSeePost({
+    post,
+    viewerUserId: visibilityContext.viewerUserId,
+    viewerFirebaseUid: visibilityContext.viewerFirebaseUid,
+    friendIdSet: visibilityContext.friendIdSet,
+    blockedUserIdSet: visibilityContext.blockedUserIdSet,
+    blockedFirebaseUidSet: visibilityContext.blockedFirebaseUidSet,
+    blockedByUserIdSet: visibilityContext.blockedByUserIdSet,
+    blockedByFirebaseUidSet: visibilityContext.blockedByFirebaseUidSet,
+    visibilityByUserId: visibilityContext.visibilityByUserId,
+  });
+
+  if (!canAccessPost) {
+    throw new AppError(
+      "This shared post is private or unavailable.",
+      403,
+      "SHARED_POST_UNAVAILABLE",
+    );
+  }
+
+  const response = toPostResponse(post, post.author);
+
+  if (visibilityContext.viewerUserId) {
+    const [isBookmarked, isLiked] = await Promise.all([
+      Bookmark.exists({
+        userId: visibilityContext.viewerUserId,
+        postId: post._id,
+      }),
+      Like.exists({
+        userId: visibilityContext.viewerUserId,
+        targetType: "post",
+        targetId: post._id,
+      }),
+    ]);
+
+    response.isBookmarked = Boolean(isBookmarked);
+    response.isLiked = Boolean(isLiked);
+  }
+
+  return response;
 };
 
 export const getPostsCollection = async ({

@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Conversation from "../../models/chatmessaging/conversationModel.js";
+import Friendship from "../../models/friendshipModel.js";
 import User from "../../models/userModel.js";
 import UserSettings from "../../models/userSettingsModel.js";
 import { sendPushToUser } from "../notificationService.js";
@@ -85,6 +86,50 @@ const normalizeMessageText = (value) => {
   }
 
   return value.trim();
+};
+
+const normalizeOptionalString = (value) =>
+  typeof value === "string" ? value.trim() : "";
+
+const extractObjectIdFromValue = (value) => {
+  const normalizedValue = normalizeOptionalString(value);
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  if (Types.ObjectId.isValid(normalizedValue)) {
+    return normalizedValue;
+  }
+
+  const match = normalizedValue.match(/([a-fA-F0-9]{24})(?=[/?#]?|$)/);
+  return match?.[1] && Types.ObjectId.isValid(match[1]) ? match[1] : "";
+};
+
+const normalizeSharedContentRecord = (sharedContent) =>
+  sharedContent && typeof sharedContent === "object" ? sharedContent : {};
+
+const resolveSharedPostId = (sharedContent) => {
+  const normalizedSharedContent = normalizeSharedContentRecord(sharedContent);
+
+  return (
+    extractObjectIdFromValue(normalizedSharedContent.postId) ||
+    extractObjectIdFromValue(normalizedSharedContent.contentId) ||
+    extractObjectIdFromValue(normalizedSharedContent.deepLink) ||
+    extractObjectIdFromValue(normalizedSharedContent.postUrl)
+  );
+};
+
+const resolveSharedUserId = (sharedContent) => {
+  const normalizedSharedContent = normalizeSharedContentRecord(sharedContent);
+
+  return (
+    extractObjectIdFromValue(normalizedSharedContent.userId) ||
+    extractObjectIdFromValue(normalizedSharedContent.authorId) ||
+    extractObjectIdFromValue(normalizedSharedContent.contentId) ||
+    extractObjectIdFromValue(normalizedSharedContent.deepLink) ||
+    extractObjectIdFromValue(normalizedSharedContent.postUrl)
+  );
 };
 
 const sortMessagesAsc = (items) =>
@@ -555,6 +600,8 @@ const toMessageResponse = (message, currentUserId, conversation = null) => {
       ? otherParticipantState.lastDeliveredMessageAt
       : null;
   const isGloballyDeleted = !message.isActive || Boolean(message.deletedForEveryoneAt);
+  const resolvedSharedPostId = resolveSharedPostId(message.sharedContent);
+  const resolvedSharedUserId = resolveSharedUserId(message.sharedContent);
   const normalizedSharedContent =
     isGloballyDeleted || !message.sharedContent
       ? null
@@ -565,17 +612,9 @@ const toMessageResponse = (message, currentUserId, conversation = null) => {
               : message.sharedContent.contentType === "reel"
               ? "reel"
               : "post",
-          postId: message.sharedContent.postId
-            ? String(message.sharedContent.postId)
-            : "",
-          userId: message.sharedContent.userId
-            ? String(message.sharedContent.userId)
-            : "",
-          contentId: message.sharedContent.postId
-            ? String(message.sharedContent.postId)
-            : message.sharedContent.userId
-            ? String(message.sharedContent.userId)
-            : "",
+          postId: resolvedSharedPostId,
+          userId: resolvedSharedUserId,
+          contentId: resolvedSharedPostId || resolvedSharedUserId,
           thumbnailUrl: message.sharedContent.thumbnailUrl || "",
           mediaUrl: message.sharedContent.mediaUrl || "",
           caption: message.sharedContent.caption || "",
@@ -589,13 +628,13 @@ const toMessageResponse = (message, currentUserId, conversation = null) => {
           postUrl:
             message.sharedContent.postUrl ||
             (message.sharedContent.contentType === "profile"
-              ? `/profile/${String(message.sharedContent.userId || message.sharedContent.authorId || "")}`
-              : `/posts/${String(message.sharedContent.postId || "")}`),
+              ? `/profile/${String(resolvedSharedUserId || "")}`
+              : `/posts/${String(resolvedSharedPostId || "")}`),
           deepLink:
             message.sharedContent.deepLink ||
             (message.sharedContent.contentType === "profile"
-              ? `socialapp://profile/${String(message.sharedContent.userId || message.sharedContent.authorId || "")}`
-              : `socialapp://post/${String(message.sharedContent.postId || "")}`),
+              ? `socialapp://profile/${String(resolvedSharedUserId || "")}`
+              : `socialapp://post/${String(resolvedSharedPostId || "")}`),
         };
 
   return {
@@ -994,8 +1033,21 @@ export const sendChatPushNotifications = async (
 export const listChatUsers = async (currentUser, query = {}) => {
   const limit = clampLimit(query.limit, DEFAULT_CONVERSATION_LIMIT);
   const searchTerm = typeof query.search === "string" ? query.search.trim() : "";
+  const friendships = await Friendship.find({
+    $or: [{ userA: currentUser._id }, { userB: currentUser._id }],
+  }).select("userA userB");
+  const friendIds = friendships
+    .map((friendship) =>
+      idsEqual(friendship.userA, currentUser._id) ? friendship.userB : friendship.userA,
+    )
+    .filter(Boolean);
+
+  if (friendIds.length === 0) {
+    return [];
+  }
+
   const userFilter = {
-    _id: { $ne: currentUser._id },
+    _id: { $in: friendIds },
   };
 
   if (searchTerm) {
@@ -1337,13 +1389,15 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
   restoreSessionVisibilityForAll(session, getConversationParticipantUserIds(conversation));
 
   const messageId = new Types.ObjectId();
+  const normalizedSharedPostId = resolveSharedPostId(payload.sharedContent);
+  const normalizedSharedUserId = resolveSharedUserId(payload.sharedContent);
   const sharedContent =
     payload.sharedContent && typeof payload.sharedContent === "object"
       ? payload.sharedContent.contentType === "profile"
         ? {
             contentType: "profile",
             userId: ensureObjectId(
-              payload.sharedContent.userId || payload.sharedContent.authorId,
+              normalizedSharedUserId,
               "shared content user id",
             ),
             thumbnailUrl:
@@ -1399,7 +1453,7 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
             contentType:
               payload.sharedContent.contentType === "reel" ? "reel" : "post",
             postId: ensureObjectId(
-              payload.sharedContent.postId,
+              normalizedSharedPostId,
               "shared content post id",
             ),
             thumbnailUrl:
