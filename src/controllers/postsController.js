@@ -1,5 +1,6 @@
 import {
   createPost,
+  getSharedPostById,
   getPostsByFirebaseUid,
   getPostsCollection,
   getFeed,
@@ -7,6 +8,7 @@ import {
   toggleSavePost,
 } from "../services/postService.js";
 import Post from "../models/postModel.js";
+import { sendError, sendSuccess } from "../utils/response.js";
 
 
 const getAuthenticatedUid = (req) =>
@@ -133,6 +135,23 @@ export const getPostByIdController = async (req, res) => {
       success: false,
       message: error.message || "Unable to fetch post.",
     });
+  }
+};
+
+export const getSharedPostByIdController = async (req, res) => {
+  try {
+    const post = await getSharedPostById({
+      postId: req.params?.postId,
+      viewerFirebaseUid: getAuthenticatedUid(req),
+    });
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: "Shared post resolved.",
+      data: post,
+    });
+  } catch (error) {
+    return sendError(res, error, "Unable to open shared post.");
   }
 };
 
