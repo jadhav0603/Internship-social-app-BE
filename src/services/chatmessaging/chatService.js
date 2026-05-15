@@ -266,7 +266,12 @@ const buildMessagePreview = (message) => {
   }
 
   if (message.type === "shared_content") {
-    const label = message.sharedContent?.contentType === "reel" ? "Reel" : "Post";
+    const label =
+      message.sharedContent?.contentType === "profile"
+        ? "Profile"
+        : message.sharedContent?.contentType === "reel"
+        ? "Reel"
+        : "Post";
     return message.sharedContent?.caption
       ? `Shared a ${label}: ${message.sharedContent.caption.slice(0, 80)}`
       : `Shared a ${label}`;
@@ -692,12 +697,22 @@ const toMessageResponse = (message, currentUserId, conversation = null) => {
     isGloballyDeleted || !message.sharedContent
       ? null
       : {
-          contentType: message.sharedContent.contentType === "reel" ? "reel" : "post",
+          contentType:
+            message.sharedContent.contentType === "profile"
+              ? "profile"
+              : message.sharedContent.contentType === "reel"
+              ? "reel"
+              : "post",
           postId: message.sharedContent.postId
             ? String(message.sharedContent.postId)
             : "",
+          userId: message.sharedContent.userId
+            ? String(message.sharedContent.userId)
+            : "",
           contentId: message.sharedContent.postId
             ? String(message.sharedContent.postId)
+            : message.sharedContent.userId
+            ? String(message.sharedContent.userId)
             : "",
           thumbnailUrl: message.sharedContent.thumbnailUrl || "",
           mediaUrl: message.sharedContent.mediaUrl || "",
@@ -705,8 +720,20 @@ const toMessageResponse = (message, currentUserId, conversation = null) => {
           authorName: message.sharedContent.authorName || "",
           authorAvatar: message.sharedContent.authorAvatar || "",
           authorId: message.sharedContent.authorId || "",
-          postUrl: message.sharedContent.postUrl || `/posts/${String(message.sharedContent.postId || "")}`,
-          deepLink: message.sharedContent.deepLink || `socialapp://post/${String(message.sharedContent.postId || "")}`,
+          username: message.sharedContent.username || "",
+          name: message.sharedContent.name || "",
+          profilePhoto: message.sharedContent.profilePhoto || "",
+          bio: message.sharedContent.bio || "",
+          postUrl:
+            message.sharedContent.postUrl ||
+            (message.sharedContent.contentType === "profile"
+              ? `/profile/${String(message.sharedContent.userId || message.sharedContent.authorId || "")}`
+              : `/posts/${String(message.sharedContent.postId || "")}`),
+          deepLink:
+            message.sharedContent.deepLink ||
+            (message.sharedContent.contentType === "profile"
+              ? `socialapp://profile/${String(message.sharedContent.userId || message.sharedContent.authorId || "")}`
+              : `socialapp://post/${String(message.sharedContent.postId || "")}`),
         };
 
   return {
@@ -1580,46 +1607,102 @@ export const sendMessage = async (currentUser, conversationId, payload = {}) => 
   const messageId = new Types.ObjectId();
   const sharedContent =
     payload.sharedContent && typeof payload.sharedContent === "object"
-      ? {
-          contentType:
-            payload.sharedContent.contentType === "reel" ? "reel" : "post",
-          postId: ensureObjectId(
-            payload.sharedContent.postId,
-            "shared content post id",
-          ),
-          thumbnailUrl:
-            typeof payload.sharedContent.thumbnailUrl === "string"
-              ? payload.sharedContent.thumbnailUrl.trim()
-              : "",
-          mediaUrl:
-            typeof payload.sharedContent.mediaUrl === "string"
-              ? payload.sharedContent.mediaUrl.trim()
-              : "",
-          caption:
-            typeof payload.sharedContent.caption === "string"
-              ? payload.sharedContent.caption.slice(0, 200).trim()
-              : "",
-          authorName:
-            typeof payload.sharedContent.authorName === "string"
-              ? payload.sharedContent.authorName.trim()
-              : "",
-          authorAvatar:
-            typeof payload.sharedContent.authorAvatar === "string"
-              ? payload.sharedContent.authorAvatar.trim()
-              : "",
-          authorId:
-            typeof payload.sharedContent.authorId === "string"
-              ? payload.sharedContent.authorId.trim()
-              : "",
-          postUrl:
-            typeof payload.sharedContent.postUrl === "string"
-              ? payload.sharedContent.postUrl.trim()
-              : "",
-          deepLink:
-            typeof payload.sharedContent.deepLink === "string"
-              ? payload.sharedContent.deepLink.trim()
-              : "",
-        }
+      ? payload.sharedContent.contentType === "profile"
+        ? {
+            contentType: "profile",
+            userId: ensureObjectId(
+              payload.sharedContent.userId || payload.sharedContent.authorId,
+              "shared content user id",
+            ),
+            thumbnailUrl:
+              typeof payload.sharedContent.thumbnailUrl === "string"
+                ? payload.sharedContent.thumbnailUrl.trim()
+                : "",
+            mediaUrl:
+              typeof payload.sharedContent.mediaUrl === "string"
+                ? payload.sharedContent.mediaUrl.trim()
+                : "",
+            caption:
+              typeof payload.sharedContent.caption === "string"
+                ? payload.sharedContent.caption.slice(0, 200).trim()
+                : "",
+            authorName:
+              typeof payload.sharedContent.authorName === "string"
+                ? payload.sharedContent.authorName.trim()
+                : "",
+            authorAvatar:
+              typeof payload.sharedContent.authorAvatar === "string"
+                ? payload.sharedContent.authorAvatar.trim()
+                : "",
+            authorId:
+              typeof payload.sharedContent.authorId === "string"
+                ? payload.sharedContent.authorId.trim()
+                : "",
+            username:
+              typeof payload.sharedContent.username === "string"
+                ? payload.sharedContent.username.trim()
+                : "",
+            name:
+              typeof payload.sharedContent.name === "string"
+                ? payload.sharedContent.name.trim()
+                : "",
+            profilePhoto:
+              typeof payload.sharedContent.profilePhoto === "string"
+                ? payload.sharedContent.profilePhoto.trim()
+                : "",
+            bio:
+              typeof payload.sharedContent.bio === "string"
+                ? payload.sharedContent.bio.slice(0, 200).trim()
+                : "",
+            postUrl:
+              typeof payload.sharedContent.postUrl === "string"
+                ? payload.sharedContent.postUrl.trim()
+                : "",
+            deepLink:
+              typeof payload.sharedContent.deepLink === "string"
+                ? payload.sharedContent.deepLink.trim()
+                : "",
+          }
+        : {
+            contentType:
+              payload.sharedContent.contentType === "reel" ? "reel" : "post",
+            postId: ensureObjectId(
+              payload.sharedContent.postId,
+              "shared content post id",
+            ),
+            thumbnailUrl:
+              typeof payload.sharedContent.thumbnailUrl === "string"
+                ? payload.sharedContent.thumbnailUrl.trim()
+                : "",
+            mediaUrl:
+              typeof payload.sharedContent.mediaUrl === "string"
+                ? payload.sharedContent.mediaUrl.trim()
+                : "",
+            caption:
+              typeof payload.sharedContent.caption === "string"
+                ? payload.sharedContent.caption.slice(0, 200).trim()
+                : "",
+            authorName:
+              typeof payload.sharedContent.authorName === "string"
+                ? payload.sharedContent.authorName.trim()
+                : "",
+            authorAvatar:
+              typeof payload.sharedContent.authorAvatar === "string"
+                ? payload.sharedContent.authorAvatar.trim()
+                : "",
+            authorId:
+              typeof payload.sharedContent.authorId === "string"
+                ? payload.sharedContent.authorId.trim()
+                : "",
+            postUrl:
+              typeof payload.sharedContent.postUrl === "string"
+                ? payload.sharedContent.postUrl.trim()
+                : "",
+            deepLink:
+              typeof payload.sharedContent.deepLink === "string"
+                ? payload.sharedContent.deepLink.trim()
+                : "",
+          }
       : null;
 
   conversation.messages.push({

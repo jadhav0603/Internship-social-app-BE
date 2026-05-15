@@ -539,45 +539,111 @@ export const markConversationReadController = async (req, res) => {
 
 export const shareContentToChatsController = async (req, res) => {
   try {
-    const { postId, contentType, recipientUserIds } = req.body;
+    const { postId, contentType, recipientUserIds, sharedContent: rawSharedContent } = req.body;
 
-    if (
-      !postId ||
-      !Array.isArray(recipientUserIds) ||
-      recipientUserIds.length === 0
-    ) {
+    if (!Array.isArray(recipientUserIds) || recipientUserIds.length === 0) {
       return res.status(400).json({
         success: false,
-        message: "postId and recipientUserIds are required.",
+        message: "recipientUserIds are required.",
       });
     }
 
-    const post = await Post.findById(postId).populate(
-      "author",
-      "displayName photoURL",
-    );
+    let post = null;
+    let sharesCount = 0;
+    let sharedContent = null;
 
-    if (!post || post.isActive === false) {
-      return res.status(404).json({
-        success: false,
-        message: "Content not found.",
-      });
+    if (contentType === "profile") {
+      const sharedProfileUserId =
+        typeof rawSharedContent?.userId === "string" && rawSharedContent.userId.trim()
+          ? rawSharedContent.userId.trim()
+          : typeof rawSharedContent?.authorId === "string" && rawSharedContent.authorId.trim()
+          ? rawSharedContent.authorId.trim()
+          : "";
+
+      if (!sharedProfileUserId) {
+        return res.status(400).json({
+          success: false,
+          message: "shared profile userId is required.",
+        });
+      }
+
+      sharedContent = {
+        contentType: "profile",
+        userId: sharedProfileUserId,
+        username:
+          typeof rawSharedContent?.username === "string"
+            ? rawSharedContent.username.trim()
+            : "",
+        name:
+          typeof rawSharedContent?.name === "string"
+            ? rawSharedContent.name.trim()
+            : "",
+        profilePhoto:
+          typeof rawSharedContent?.profilePhoto === "string"
+            ? rawSharedContent.profilePhoto.trim()
+            : "",
+        bio:
+          typeof rawSharedContent?.bio === "string"
+            ? rawSharedContent.bio.slice(0, 200).trim()
+            : "",
+        authorId:
+          typeof rawSharedContent?.authorId === "string"
+            ? rawSharedContent.authorId.trim()
+            : sharedProfileUserId,
+        authorName:
+          typeof rawSharedContent?.authorName === "string"
+            ? rawSharedContent.authorName.trim()
+            : "",
+        authorAvatar:
+          typeof rawSharedContent?.authorAvatar === "string"
+            ? rawSharedContent.authorAvatar.trim()
+            : "",
+        thumbnailUrl:
+          typeof rawSharedContent?.thumbnailUrl === "string"
+            ? rawSharedContent.thumbnailUrl.trim()
+            : "",
+        caption:
+          typeof rawSharedContent?.caption === "string"
+            ? rawSharedContent.caption.slice(0, 200).trim()
+            : "",
+        postUrl: `/profile/${sharedProfileUserId}`,
+        deepLink: `socialapp://profile/${sharedProfileUserId}`,
+      };
+    } else {
+      if (!postId) {
+        return res.status(400).json({
+          success: false,
+          message: "postId is required.",
+        });
+      }
+
+      post = await Post.findById(postId).populate(
+        "author",
+        "displayName photoURL",
+      );
+
+      if (!post || post.isActive === false) {
+        return res.status(404).json({
+          success: false,
+          message: "Content not found.",
+        });
+      }
+
+      const resolvedContentType = contentType === "reel" ? "reel" : "post";
+      const sharedPostId = post._id.toString();
+      sharedContent = {
+        contentType: resolvedContentType,
+        postId: sharedPostId,
+        thumbnailUrl: post.media?.thumbnailUrl || post.media?.secureUrl || post.mediaUrl || "",
+        mediaUrl: post.media?.secureUrl || post.mediaUrl || "",
+        caption: (post.caption || "").slice(0, 200),
+        authorName: post.author?.displayName || "",
+        authorAvatar: post.author?.photoURL || "",
+        authorId: post.author?._id?.toString() || "",
+        postUrl: `/posts/${sharedPostId}`,
+        deepLink: `socialapp://post/${sharedPostId}`,
+      };
     }
-
-    const resolvedContentType = contentType === "reel" ? "reel" : "post";
-    const sharedPostId = post._id.toString();
-    const sharedContent = {
-      contentType: resolvedContentType,
-      postId: sharedPostId,
-      thumbnailUrl: post.media?.thumbnailUrl || post.media?.secureUrl || post.mediaUrl || "",
-      mediaUrl: post.media?.secureUrl || post.mediaUrl || "",
-      caption: (post.caption || "").slice(0, 200),
-      authorName: post.author?.displayName || "",
-      authorAvatar: post.author?.photoURL || "",
-      authorId: post.author?._id?.toString() || "",
-      postUrl: `/posts/${sharedPostId}`,
-      deepLink: `socialapp://post/${sharedPostId}`,
-    };
 
     const io = getChatSocket();
     const results = [];
@@ -675,14 +741,17 @@ export const shareContentToChatsController = async (req, res) => {
       }
     }
 
-    post.sharesCount = (post.sharesCount || 0) + 1;
-    await post.save();
+    if (post) {
+      post.sharesCount = (post.sharesCount || 0) + 1;
+      await post.save();
+      sharesCount = post.sharesCount;
+    }
 
     return res.status(201).json({
       success: true,
       data: {
         results,
-        sharesCount: post.sharesCount,
+        sharesCount,
       },
     });
   } catch (error) {
