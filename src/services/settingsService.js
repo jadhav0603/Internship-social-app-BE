@@ -16,6 +16,8 @@ const WEBSITE_REGEX = /^https?:\/\/.+/i;
 const TIME_HH_MM_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DAY_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const ABOUT_MAX_LENGTH = 160;
+const MIN_TIMEZONE_OFFSET_MINUTES = -840;
+const MAX_TIMEZONE_OFFSET_MINUTES = 840;
 
 const httpError = (statusCode, message) => {
   const error = new Error(message);
@@ -347,6 +349,27 @@ const parseIntegerInRange = (value, min, max, fieldName) => {
   return rounded;
 };
 
+const parseTimezoneOffsetMinutes = (value, fieldName = "timezoneOffsetMinutes") => {
+  if (value === undefined || value === null || value === "") {
+    return 0;
+  }
+
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    throw httpError(400, `${fieldName} must be a number.`);
+  }
+
+  const rounded = Math.round(numeric);
+  if (rounded < MIN_TIMEZONE_OFFSET_MINUTES || rounded > MAX_TIMEZONE_OFFSET_MINUTES) {
+    throw httpError(
+      400,
+      `${fieldName} must be between ${MIN_TIMEZONE_OFFSET_MINUTES} and ${MAX_TIMEZONE_OFFSET_MINUTES}.`,
+    );
+  }
+
+  return rounded;
+};
+
 const parseTimeHHMM = (value, fieldName) => {
   if (typeof value !== "string") {
     throw httpError(400, `${fieldName} must be a string in HH:MM format.`);
@@ -399,19 +422,34 @@ const buildTimeManagementUpdate = (payload = {}) => {
   return updates;
 };
 
-const toDayKeyFromMs = (timeMs) => {
-  const date = new Date(timeMs);
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
+const getTimezoneOffsetMs = (timezoneOffsetMinutes = 0) =>
+  Math.round(timezoneOffsetMinutes) * 60 * 1000;
+
+const toDayKeyFromMs = (timeMs, timezoneOffsetMinutes = 0) => {
+  const timezoneOffsetMs = getTimezoneOffsetMs(timezoneOffsetMinutes);
+  const shiftedDate = new Date(timeMs - timezoneOffsetMs);
+  const month = String(shiftedDate.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(shiftedDate.getUTCDate()).padStart(2, "0");
+  return `${shiftedDate.getUTCFullYear()}-${month}-${day}`;
 };
 
-const startOfNextDayMs = (timeMs) => {
-  const date = new Date(timeMs);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+const startOfNextDayMs = (timeMs, timezoneOffsetMinutes = 0) => {
+  const timezoneOffsetMs = getTimezoneOffsetMs(timezoneOffsetMinutes);
+  const shiftedDate = new Date(timeMs - timezoneOffsetMs);
+  const nextShiftedDayStartMs = Date.UTC(
+    shiftedDate.getUTCFullYear(),
+    shiftedDate.getUTCMonth(),
+    shiftedDate.getUTCDate() + 1,
+  );
+  return nextShiftedDayStartMs + timezoneOffsetMs;
 };
 
-const addRangeToDailySeconds = (dailySeconds = {}, startedAtMs, endedAtMs) => {
+const addRangeToDailySeconds = (
+  dailySeconds = {},
+  startedAtMs,
+  endedAtMs,
+  timezoneOffsetMinutes = 0,
+) => {
   if (!Number.isFinite(startedAtMs) || !Number.isFinite(endedAtMs) || endedAtMs <= startedAtMs) {
     return dailySeconds;
   }
@@ -420,9 +458,9 @@ const addRangeToDailySeconds = (dailySeconds = {}, startedAtMs, endedAtMs) => {
   let cursor = startedAtMs;
 
   while (cursor < endedAtMs) {
-    const segmentEnd = Math.min(endedAtMs, startOfNextDayMs(cursor));
+    const segmentEnd = Math.min(endedAtMs, startOfNextDayMs(cursor, timezoneOffsetMinutes));
     const seconds = Math.max(1, Math.floor((segmentEnd - cursor) / 1000));
-    const dayKey = toDayKeyFromMs(cursor);
+    const dayKey = toDayKeyFromMs(cursor, timezoneOffsetMinutes);
     next[dayKey] = (next[dayKey] || 0) + seconds;
     cursor = segmentEnd;
   }
@@ -430,9 +468,16 @@ const addRangeToDailySeconds = (dailySeconds = {}, startedAtMs, endedAtMs) => {
   return next;
 };
 
-const trimDailySecondsHistory = (dailySeconds = {}, keepDays = 60) => {
+const trimDailySecondsHistory = (
+  dailySeconds = {},
+  keepDays = 60,
+  timezoneOffsetMinutes = 0,
+) => {
   const now = Date.now();
-  const keepFrom = toDayKeyFromMs(now - (keepDays - 1) * 24 * 60 * 60 * 1000);
+  const keepFrom = toDayKeyFromMs(
+    now - (keepDays - 1) * 24 * 60 * 60 * 1000,
+    timezoneOffsetMinutes,
+  );
   const trimmed = {};
 
   Object.entries(dailySeconds).forEach(([dayKey, value]) => {
@@ -737,6 +782,7 @@ export const updateTimeManagementSettings = async (authUser, payload = {}) =>
 export const syncTimeUsageSession = async (authUser, payload = {}) => {
   const sessionStartMs = Number(payload.sessionStartMs);
   const sessionEndMs = Number(payload.sessionEndMs);
+  const timezoneOffsetMinutes = parseTimezoneOffsetMinutes(payload.timezoneOffsetMinutes);
 
   if (!Number.isFinite(sessionStartMs) || !Number.isFinite(sessionEndMs)) {
     throw httpError(400, "sessionStartMs and sessionEndMs must be valid numbers.");
@@ -756,8 +802,13 @@ export const syncTimeUsageSession = async (authUser, payload = {}) => {
   const settings = await ensureSettings(user._id);
   const dailySeconds = Object.fromEntries(settings.timeUsage?.dailySeconds || []);
 
-  const merged = addRangeToDailySeconds(dailySeconds, sessionStartMs, sessionEndMs);
-  const trimmed = trimDailySecondsHistory(merged, 60);
+  const merged = addRangeToDailySeconds(
+    dailySeconds,
+    sessionStartMs,
+    sessionEndMs,
+    timezoneOffsetMinutes,
+  );
+  const trimmed = trimDailySecondsHistory(merged, 60, timezoneOffsetMinutes);
 
   settings.set("timeUsage.dailySeconds", new Map(Object.entries(trimmed)));
   settings.set("timeUsage.updatedAt", new Date());
@@ -771,6 +822,7 @@ export const syncTimeUsageSession = async (authUser, payload = {}) => {
 
 export const syncTimeUsageSnapshot = async (authUser, payload = {}) => {
   const snapshot = sanitizeUsageByDaySeconds(payload.usageByDaySeconds);
+  const timezoneOffsetMinutes = parseTimezoneOffsetMinutes(payload.timezoneOffsetMinutes);
 
   const user = await ensureUser(authUser);
   const settings = await ensureSettings(user._id);
@@ -782,7 +834,7 @@ export const syncTimeUsageSnapshot = async (authUser, payload = {}) => {
     merged[dayKey] = Math.max(current, seconds);
   });
 
-  const trimmed = trimDailySecondsHistory(merged, 60);
+  const trimmed = trimDailySecondsHistory(merged, 60, timezoneOffsetMinutes);
 
   settings.set("timeUsage.dailySeconds", new Map(Object.entries(trimmed)));
   settings.set("timeUsage.updatedAt", new Date());

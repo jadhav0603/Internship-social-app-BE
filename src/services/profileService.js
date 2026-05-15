@@ -202,14 +202,16 @@ const getProfilePayload = async (user, viewerFirebaseUid = "") => {
   ]);
 
   let visibleProfilePosts = [];
+  let totalProfilePostsCount = 0;
   if (visibilityContext.canViewPosts || visibilityContext.isOwnProfile) {
     const profilePosts = await Post.find(profilePostsFilter).sort({ createdAt: -1 }).lean();
+    totalProfilePostsCount = profilePosts.length;
     visibleProfilePosts = profilePosts.filter((post) =>
       canViewerSeeProfilePost(post, visibilityContext),
     );
+  } else {
+    totalProfilePostsCount = await Post.countDocuments(profilePostsFilter);
   }
-
-  const postsCount = visibleProfilePosts.length;
 
   return {
     id: user._id.toString(),
@@ -226,7 +228,7 @@ const getProfilePayload = async (user, viewerFirebaseUid = "") => {
     emailVerified: user.emailVerified,
     lastLoginAt: user.lastLoginAt,
     profileStats: {
-      posts: postsCount,
+      posts: totalProfilePostsCount,
       friends: friendIds.length,
     },
     profilePosts: visibleProfilePosts.map(toProfilePost),
